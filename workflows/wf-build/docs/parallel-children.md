@@ -81,7 +81,7 @@ held at a time. The CLI and output of existing commands are unchanged, except:
 Child status values and transitions:
 
 `queued -> running -> done -> (integrated | needs_approval | needs_user)`, `queued|running -> failed` (launch
-error, or the process died without a result), `needs_approval -> integrated` (after `apply --child`, which also
+error, or the process died without a result), `needs_approval -> integrated` (after `approve`, which also
 re-runs checks), `integrated -> applied`. Terminal for the supervisor: `integrated`, `needs_approval`, `needs_user`,
 `failed`, `applied`. `settled` means no child is `queued`, `running` or `done`.
 
@@ -141,8 +141,8 @@ exits 0 on success and 1 on error, and an error prints `{"error": "<message>"}`.
   "status", "reason"}]}`. Restarts a dead supervisor if work remains.
 - `wait --timeout S` waits until settled or `min(S, 540)` seconds, then prints the `status` object. Settling is
   not an error.
-- `apply [--child ID]` requires the parent's current branch to be `parent_branch` and the tracked tree to be
-  clean. With `--child`, that child must be `needs_approval`: it is merged into the integration worktree and
+- `apply` and `approve ID` require the parent's current branch to be `parent_branch` and the tracked tree to be
+  clean. With `approve ID`, that child must be `needs_approval`: it is merged into the integration worktree and
   re-checked exactly like an auto child (and on failure becomes `needs_user`). Then it merges the integration
   branch into the parent (`git merge --no-ff --no-edit`). On conflict it runs `git merge --abort` and errors. On
   success every `integrated` child becomes `applied`, its follow-ups get status `pass` with evidence `child <id>
@@ -173,7 +173,7 @@ still caught. A child is **auto-applicable** only if:
   `.github/**`).
 
 Matching uses `fnmatch`, where `*` may cross `/`, so it over-approximates and fails safe. Any other child is
-`needs_approval`: its checks are **not** run and it is **not** merged until `apply --child`. Code from a child that
+`needs_approval`: its checks are **not** run and it is **not** merged until `approve`. Code from a child that
 needs approval therefore never runs before a human has approved it.
 
 An auto child then has every check re-run in its worktree (`shell=True`, timeout 1800 s), and a failure makes it
@@ -185,20 +185,25 @@ An auto child then has every check re-run in its worktree (`shell=True`, timeout
 - On a conflict, a failed check, or a check that changed tracked files, it undoes the merge, and the child becomes
   `needs_user`. Undoing is `git merge --abort`, then `git restore --source=HEAD --staged --worktree -- .` (only in
   the integration worktree, which never holds user work), then `--abort` again.
-- If the worktree is still not clean after that, the registry records `integration_broken`. Every later merge then
-  refuses with `needs_user` until someone repairs it by hand.
+- Before every merge, a dirty worktree or a pending merge (left by a process that died mid-merge) is reset
+  the same way, and a successful reset clears `integration_broken`. A merge of an sha that is already in the
+  integration branch succeeds without a new commit, which covers a crash after the commit.
+- If the worktree is still not clean after a reset, the registry records `integration_broken`. Every later merge then
+  refuses with `needs_user` until someone repairs it by hand. `approve` refuses instead and leaves the child `needs_approval`.
 
 Nothing that failed is ever committed to the integration branch. A `needs_user` or `failed` child marks its parent
 follow-ups `blocked`, with the reason as evidence, and its branch and worktree are kept.
 
-`apply --child <id>` refuses unless the branch is still at `eval_sha`, so what gets merged is what was shown for
+`approve <id>` refuses unless the branch is still at `eval_sha`, so what gets merged is what was shown for
 approval. It then runs the same no-commit merge and checks.
 
 **Approval is enforced, not just asked for.** `settings.fragment.json` puts these commands under `ask`, which
 overrides the allow entry for the script, so they always raise a Claude Code permission prompt:
 
 - `wf_parallel.py start:*`, which starts children
-- `wf_parallel.py apply --child:*`, which merges work that needs approval
+- `wf_parallel.py approve:*`, which merges work that needs approval. Approval is its own subcommand, and every
+  parser sets `allow_abbrev=False`, so no spelling such as `apply --child=<id>` or an abbreviated option slips past
+  the rule
 - `wf_parallel.py abort:*`, which stops processes
 
 Plain `apply` only merges children the gate already classified as auto.

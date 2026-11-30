@@ -400,7 +400,7 @@ def t_pairs(cx):
     rc, a2 = cx.run(r, ["apply"])
     check("second apply applies nothing", rc == 0 and a2["applied"] == [], a2)
     check("AC5 losers still kept after apply", all(Path(c["worktree"]).is_dir() for c in reg["children"] if c["id"] in (cid(loser_pm), cid(loser_cf))))
-    rc, e = cx.run(r, ["apply", "--child", cid("g1")])
+    rc, e = cx.run(r, ["approve", cid("g1")])
     check("apply --child refuses a child that is not needs_approval", rc == 1 and "error" in e, e)
     cx.git(r, "checkout", "-q", "-b", "other")
     rc, e = cx.run(r, ["apply"])
@@ -425,7 +425,7 @@ def t_approval(cx):
     rc, a = cx.run(r, ["apply"])
     check("apply without --child leaves approval children out", a.get("applied") == [cid("g2")] and not exists_in(r, "r2/f.txt"), a)
     for fid, path in (("r2", "r2/f.txt"), ("prot", "protected/x.txt"), ("out", "elsewhere/y.txt")):
-        rc, a = cx.run(r, ["apply", "--child", cid(fid)])
+        rc, a = cx.run(r, ["approve", cid(fid)])
         f = cx.fups(r)
         check(f"AC8 apply --child {fid} merges and applies", rc == 0 and a.get("applied") == [cid(fid)] and exists_in(r, path) and f[fid]["status"] == "pass", (a, f[fid]))
     check("AC8 children end applied", set(statuses(cx.run(r, ["status"])[1]).values()) == {"applied"})
@@ -594,7 +594,7 @@ def t_review_gate(cx):
     """Review findings F1-F4 and F18: renames, check order, no-commit merges, pinned shas, ask rules."""
     settings = json.loads((SCRIPTS.parent.parent.parent / "settings.fragment.json").read_text(encoding="utf-8"))
     ask = settings["permissions"]["ask"]
-    for sub in ("start", "apply --child", "abort"):
+    for sub in ("start", "approve", "abort"):
         check(f"F2 settings ask before wf_parallel.py {sub}", f"Bash(python3 ~/.claude/skills/wf-build/scripts/wf_parallel.py {sub}:*)" in ask, ask)
     r = cx.repo("gate", fups=[("rn", ["rn"]), ("rp", ["rp"]), ("ap", ["ap"]), ("dt", ["dt"]), ("ok", ["ok"]), ("cm", ["cm"])])
     cx.set_beh(rn={"mv": {"protected/keep.txt": "rn/keep.txt"}},
@@ -628,14 +628,46 @@ def t_review_gate(cx):
     wt = Path(by["rn"]["worktree"])
     (wt / "rn" / "later.txt").write_text("later", encoding="utf-8")
     cx.git(wt, "add", "-A"); cx.git(wt, "commit", "-q", "-m", "later")
-    rc, a = cx.run(r, ["apply", "--child", by["rn"]["id"]])
+    rc, a = cx.run(r, ["approve", by["rn"]["id"]])
     check("F18 apply --child refuses a branch that moved since evaluation", rc != 0 and "moved" in a.get("error", ""), a)
     # Approved child with failing checks: checks run only now, and it becomes needs_user.
-    rc, a = cx.run(r, ["apply", "--child", by["ap"]["id"]])
+    rc, a = cx.run(r, ["approve", by["ap"]["id"]])
     check("F3 checks run after approval and block a failing child", rc != 0 and cx.reg(r)["children"][[c["id"] for c in reg["children"]].index(by["ap"]["id"])]["status"] == "needs_user", a)
     rc, a = cx.run(r, ["apply"])
     check("gate: apply brings in only the integrated children", rc == 0 and sorted(a.get("applied", [])) == sorted([by["ok"]["id"], by["cm"]["id"]])
           and exists_in(r, "ok/f.txt") and not exists_in(r, "dt/f.txt") and not exists_in(r, "ap/f.txt") and exists_in(r, "protected/keep.txt"), a)
+
+
+def t_recovery(cx):
+    """N1, N4, N2: crash leftovers in the integration worktree are cleaned, already-merged shas are not re-merged,
+    and approval cannot be spelled around."""
+    for argv in (["apply", "--child", "c1"], ["apply", "--child=c1"], ["apply", "--ch", "c1"], ["appr", "c1"]):
+        p = subprocess.run([PY, "-B", str(WF_PARALLEL), *argv], capture_output=True, encoding="utf-8", cwd=str(cx.tmp), env=cx.env())
+        check(f"N2 {' '.join(argv)!r} is rejected, not treated as plain apply or approve", p.returncode != 0 and "exited with code 2" in p.stdout, p.stdout + p.stderr)
+    r = cx.repo("recover", fups=[("ra", ["ra"]), ("rb", ["rb"])])
+    cx.set_beh(ra={"files": {"ra/f.txt": "z\n"}}, rb={"files": {"rb/f.txt": "z\n"}, "sleep": 4})
+    rc, s = cx.run(r, ["start", "--batch", str(cx.batch_file("rec.json", [("ra", ["ra"], "R1"), ("rb", ["rb"], "R1")]))])
+    check("recovery: start", rc == 0, s)
+    reg = poll(lambda: (lambda g: g if g and {c["followup_ids"][0]: c for c in g["children"]}["ra"]["status"] == "integrated" else None)(cx.reg(r)), 60)
+    check("recovery: first child integrated", reg is not None)
+    if reg is None: return
+    iw = Path(reg["integration_worktree"])
+    check("recovery: integration_broken starts as null", "integration_broken" in reg and not reg["integration_broken"], reg.get("integration_broken"))
+    # Simulate a process that died mid-merge: a pending no-commit merge plus a dirtied tracked file.
+    ra = {c["followup_ids"][0]: c for c in reg["children"]}["ra"]
+    (iw / "shared.txt").write_text("crash leftover\n", encoding="utf-8")
+    s = cx.settle(r)
+    reg = cx.reg(r)
+    rb = {c["followup_ids"][0]: c for c in reg["children"]}["rb"]
+    check("N1 a crash leftover in the integration worktree is cleaned, not fatal", rb["status"] == "integrated" and not reg.get("integration_broken"), (rb, reg.get("integration_broken")))
+    check("N1 the leftover change did not reach the integration branch", cx.git(iw, "show", "HEAD:shared.txt") == "l1\nl2\nl3")
+    # N4: merging an sha that is already in the integration branch is a no-op success.
+    p = subprocess.run([PY, "-B", "-c", "import sys; sys.path.insert(0, %r)\nimport wf_parallel as wp, json\n"
+                        "reg = wp.read_reg(); c = [c for c in reg['children'] if c['followup_ids'] == ['ra']][0]\n"
+                        "print(json.dumps(wp.merge_into_integration(reg, c, c['eval_sha'])))" % str(SCRIPTS)],
+                       capture_output=True, encoding="utf-8", cwd=str(r), env=cx.env())
+    out = json.loads(p.stdout.strip().splitlines()[-1]) if p.returncode == 0 and p.stdout.strip() else None
+    check("N4 re-merging an already merged sha succeeds without a new commit", out is not None and out[0] is True and out[2] == cx.git(iw, "rev-parse", "HEAD"), p.stdout + p.stderr)
 
 
 def main():
@@ -644,7 +676,7 @@ def main():
     t0 = time.time()
     try:
         for fn in (t_git_helper, t_default_argv, t_disabled, t_propose_and_offload, t_cap, t_bad_children, t_pairs, t_approval,
-                   t_exit_without_result, t_supervisor_death, t_relaunch_safety, t_review_gate, t_abort):
+                   t_exit_without_result, t_supervisor_death, t_relaunch_safety, t_review_gate, t_recovery, t_abort):
             t1 = time.time()
             try: fn(cx)
             except Exception as ex:

@@ -24,7 +24,7 @@
       "Bash(terraform *)",
       "Bash(kubectl *)",
       "Bash(python3 ~/.claude/skills/wf-build/scripts/wf_parallel.py start:*)",
-      "Bash(python3 ~/.claude/skills/wf-build/scripts/wf_parallel.py apply --child:*)",
+      "Bash(python3 ~/.claude/skills/wf-build/scripts/wf_parallel.py approve:*)",
       "Bash(python3 ~/.claude/skills/wf-build/scripts/wf_parallel.py abort:*)"
     ],
     "deny": [

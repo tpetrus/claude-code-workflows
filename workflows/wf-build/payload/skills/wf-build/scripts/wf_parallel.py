@@ -368,7 +368,7 @@ def cmd_start(batch_file):
     git(["worktree", "add", "-b", ib, iw, base], top)
     new = {"run_id": run_id, "parent_branch": sym.out, "base_sha": base, "integration_branch": ib, "integration_worktree": iw,
            "supervisor_pid": 0, "checks": block_checks(block), "protected_paths": list(block.get("protected_paths") or []),
-           "cap": get_cap(), "children": children}
+           "cap": get_cap(), "children": children, "integration_broken": None}
 
     def write_reg(reg):
         if reg.get("run_id"):
@@ -476,6 +476,7 @@ def changed_files(base, sha, cwd):
 
 
 def mark_broken(reason):
+    """Record (or with None, clear) that the integration worktree needs manual repair."""
     def fn(reg):
         reg["integration_broken"] = reason
     upd(fn)
@@ -495,12 +496,17 @@ def merge_into_integration(reg, c, sha):
     """Merge the evaluated sha without committing, run the checks on the result, then commit or abort. Nothing that
     failed is ever committed to the integration branch."""
     iw = reg["integration_worktree"]
-    if reg.get("integration_broken"):
-        return False, "integration worktree needs manual repair: " + reg["integration_broken"], None
-    if git(["status", "--porcelain", "--untracked-files=no"], iw).out or (
+    # A dirty worktree or a pending merge here is left over from a process that died mid-merge (we hold integ_lock,
+    # so nobody else is using it). Reset it; only a reset that fails marks it broken, and a good one clears the flag.
+    if reg.get("integration_broken") or git(["status", "--porcelain", "--untracked-files=no"], iw).out or (
             git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], iw, check=False).rc == 0):
-        mark_broken("not clean before merging " + c["id"])
-        return False, "integration worktree is not clean", None
+        if not reset_integration(iw):
+            mark_broken("could not clean the integration worktree before merging " + c["id"])
+            return False, "integration worktree needs manual repair", None
+        mark_broken(None)
+    # N4: a process that died after committing this merge but before recording it.
+    if git(["rev-list", "--count", sha, "^HEAD"], iw).out == "0":
+        return True, "", git(["rev-parse", "HEAD"], iw).out
     r = git(["merge", "--no-ff", "--no-commit", sha], iw, check=False)
     if r.rc:
         if not reset_integration(iw):
@@ -723,6 +729,8 @@ def cmd_apply(only_child):
             if not c.get("eval_sha") or git(["rev-parse", c["branch"]], top).out != c["eval_sha"]:
                 raise Err("branch %s moved since it was evaluated; it is not what was shown for approval" % c["branch"])
             ok, reason, sha = merge_into_integration(reg, c, c["eval_sha"])
+            if not ok and reason == "integration worktree needs manual repair":
+                raise Err("integration worktree needs manual repair; child %s is still needs_approval" % only_child)
             if not ok:
                 set_child(c["id"], status="needs_user", reason=reason)
                 block_followups(c, reason)
@@ -831,19 +839,20 @@ def main(argv=None):
     try:
         if wf_build is None:
             raise Err(IMPORT_ERROR)
-        p = argparse.ArgumentParser(prog="wf_parallel.py")
+        p = argparse.ArgumentParser(prog="wf_parallel.py", allow_abbrev=False)
         s = p.add_subparsers(dest="cmd", required=True)
-        a = s.add_parser("propose")
+        a = s.add_parser("propose", allow_abbrev=False)
         a.add_argument("--out")
-        a = s.add_parser("start")
+        a = s.add_parser("start", allow_abbrev=False)
         a.add_argument("--batch", required=True)
         s.add_parser("run")
         s.add_parser("status")
-        a = s.add_parser("wait")
+        a = s.add_parser("wait", allow_abbrev=False)
         a.add_argument("--timeout", type=float, default=540)
-        a = s.add_parser("apply")
-        a.add_argument("--child")
-        s.add_parser("abort")
+        s.add_parser("apply", allow_abbrev=False)
+        a = s.add_parser("approve", allow_abbrev=False)
+        a.add_argument("child")
+        s.add_parser("abort", allow_abbrev=False)
         z = p.parse_args(argv)
         if z.cmd == "propose":
             return emit(cmd_propose(z.out))
@@ -856,6 +865,8 @@ def main(argv=None):
         if z.cmd == "wait":
             return emit(cmd_wait(z.timeout))
         if z.cmd == "apply":
+            return emit(cmd_apply(None))
+        if z.cmd == "approve":
             return emit(cmd_apply(z.child))
         return emit(cmd_abort())
     except SystemExit as e:
