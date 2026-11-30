@@ -554,13 +554,46 @@ def t_default_argv(cx):
     check("C7 no dangerous permission modes", "bypassPermissions" not in argv and "--dangerously-skip-permissions" not in argv)
 
 
+def t_relaunch_safety(cx):
+    """A supervisor that died between creating a child's branch and recording its pid must not wedge the child."""
+    r = cx.repo("relaunch")
+    base = cx.git(r, "rev-parse", "HEAD")
+    sd = cx.tmp / "relaunch-state"
+    c = {"branch": "wf-build/child-rl", "worktree": str(cx.tmp / "relaunch-wt"), "base_sha": base, "state_dir": str(sd),
+         "result_path": str(sd / "result.json")}
+    wp.prepare_worktree(str(r), c)
+    check("relaunch: first prepare creates the worktree at base", cx.git(Path(c["worktree"]), "rev-parse", "HEAD") == base)
+    try: wp.prepare_worktree(str(r), c); ok = True
+    except Exception as ex: ok = str(ex)
+    check("relaunch: existing branch and worktree at base are reused", ok is True, ok)
+    cx.git(r, "worktree", "remove", c["worktree"])
+    try: wp.prepare_worktree(str(r), c); ok = True
+    except Exception as ex: ok = str(ex)
+    check("relaunch: existing branch without a worktree is re-added", ok is True and cx.git(Path(c["worktree"]), "rev-parse", "HEAD") == base, ok)
+    (Path(c["worktree"]) / "n.txt").write_text("n", encoding="utf-8")
+    cx.git(Path(c["worktree"]), "add", "n.txt"); cx.git(Path(c["worktree"]), "commit", "-q", "-m", "n")
+    cx.git(r, "worktree", "remove", c["worktree"])
+    try: wp.prepare_worktree(str(r), c); ok = False
+    except wp.Err: ok = True
+    check("relaunch: a branch with commits is never relaunched over", ok)
+    sd.mkdir(parents=True, exist_ok=True)
+    check("adopt: no pid file means launch normally", wp.adopt(c) is None)
+    wf_build.atomic_write_json(str(sd / "pid.json"), {"pid": os.getpid()})
+    check("adopt: a live recorded pid is adopted as running", wp.adopt(c) == ("running", os.getpid()))
+    dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
+    wf_build.atomic_write_json(str(sd / "pid.json"), {"pid": dead.pid})
+    check("adopt: a dead pid without a result launches normally", wp.adopt(c) is None)
+    wf_build.atomic_write_json(c["result_path"], {"status": "green"})
+    check("adopt: a dead pid with a result is adopted as done", wp.adopt(c) == ("done", None))
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="wf-build-par-")).resolve()
     cx = Ctx(tmp)
     t0 = time.time()
     try:
         for fn in (t_git_helper, t_default_argv, t_disabled, t_propose_and_offload, t_cap, t_bad_children, t_pairs, t_approval,
-                   t_exit_without_result, t_supervisor_death, t_abort):
+                   t_exit_without_result, t_supervisor_death, t_relaunch_safety, t_abort):
             t1 = time.time()
             try: fn(cx)
             except Exception as ex:

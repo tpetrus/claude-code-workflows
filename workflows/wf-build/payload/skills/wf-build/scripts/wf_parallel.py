@@ -374,6 +374,10 @@ def cmd_start(batch_file):
                 raise Err("a child run is still active")
             ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             wf_build.atomic_write_json(os.path.join(wf_build.ROOT, "children.%s.json" % ts), dict(reg))
+        for c in children:  # files left by an earlier run of the same child id must not be adopted (see adopt)
+            for stale in ("pid.json", "result.json"):
+                if os.path.isfile(os.path.join(c["state_dir"], stale)):
+                    os.remove(os.path.join(c["state_dir"], stale))
         reg.clear()
         reg.update(new)
     upd(write_reg)
@@ -412,18 +416,50 @@ def build_argv(reg, c, packets):
            ["--no-session-persistence", "--output-format", "json"]
 
 
+def prepare_worktree(top, c):
+    """Create the child's branch and worktree at base_sha. Idempotent for a launch that died before its pid was
+    recorded: an existing branch still at base_sha is reused (re-adding the worktree if it is gone). A branch that
+    already has commits is never relaunched over."""
+    r = git(["rev-parse", "--verify", "--quiet", "refs/heads/" + c["branch"]], top, check=False)
+    if r.rc:
+        git(["worktree", "add", "-b", c["branch"], c["worktree"], c["base_sha"]], top)
+        return
+    if r.out != c["base_sha"]:
+        raise Err("branch %s already has commits from an earlier launch; inspect it before retrying" % c["branch"])
+    if os.path.isdir(c["worktree"]):
+        head = git(["rev-parse", "HEAD"], c["worktree"], check=False)
+        if head.rc or head.out != c["base_sha"]:
+            raise Err("worktree %s exists but is not at the child base" % c["worktree"])
+        return
+    git(["worktree", "prune"], top)
+    git(["worktree", "add", c["worktree"], c["branch"]], top)
+
+
 def launch(top, reg, c):
     packets_all = {q["id"]: q for q in read_json(wf_build.FUP, {"items": []}).get("items", [])}
     argv = build_argv(reg, c, [packets_all[i] for i in c["followup_ids"] if i in packets_all])
-    git(["worktree", "add", "-b", c["branch"], c["worktree"], c["base_sha"]], top)
+    prepare_worktree(top, c)
     os.makedirs(c["state_dir"], exist_ok=True)
     env = {**os.environ, "WF_BUILD_STATE_DIR": c["state_dir"], "WF_BUILD_CHILD": "1", "WF_BUILD_CHILD_ID": c["id"]}
     log = open(c["log_path"], "ab")
     try:
         kw = {"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}
-        return subprocess.Popen(argv, cwd=c["worktree"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kw)
+        p = subprocess.Popen(argv, cwd=c["worktree"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kw)
     finally:
         log.close()
+    wf_build.atomic_write_json(os.path.join(c["state_dir"], "pid.json"), {"pid": p.pid})
+    return p
+
+
+def adopt(c):
+    """A queued child that an earlier supervisor launched but never recorded: return ("running", pid) if that
+    process is alive, ("done", None) if it already wrote result.json, else None (launch normally)."""
+    pid = read_json(os.path.join(c["state_dir"], "pid.json"), {}).get("pid")
+    if wf_build.pid_alive(pid):
+        return "running", pid
+    if pid and os.path.isfile(c["result_path"]):
+        return "done", None
+    return None
 
 
 def match_any(path, pats):
@@ -516,6 +552,11 @@ def supervisor_loop(top):
         running = sum(1 for c in reg["children"] if c["status"] == "running")
         for c in reg["children"]:
             if c["status"] != "queued" or running >= reg["cap"]:
+                continue
+            found = adopt(c)
+            if found:
+                set_child(c["id"], status=found[0], pid=found[1] or c.get("pid") or 0)
+                running += found[0] == "running"
                 continue
             try:
                 p = launch(top, reg, c)

@@ -131,7 +131,11 @@ exits 0 on success and 1 on error, and an error prints `{"error": "<message>"}`.
   its own pid. Each loop (0.5 s) it: marks exited children `done`, or `failed` on a launch error, using the
   `Popen` handle or `pid_alive` after a restart; starts queued children up to the cap, creating the branch and
   worktree at `base_sha` just before launch; and integrates at most one `done` child (serially). It exits when
-  settled and clears `supervisor_pid`.
+  settled and clears `supervisor_pid`. Restart safety: right after launching, it writes `<state_dir>/pid.json`. A
+  queued child whose `pid.json` pid is alive is adopted as `running`, and one whose pid is dead but which wrote
+  `result.json` is adopted as `done`. An existing child branch still at `base_sha` is reused (re-adding a missing
+  worktree), and a branch with commits is never relaunched over (the child fails). `start` deletes stale
+  `pid.json` and `result.json` of its children when it writes the new registry.
 - `status` -> `{"supervisor": "alive"|"dead"|"none", "restarted": bool, "settled": bool, "children": [{"id",
   "status", "reason"}]}`. Restarts a dead supervisor if work remains.
 - `wait --timeout S` waits until settled or `min(S, 540)` seconds, then prints the `status` object. Settling is
