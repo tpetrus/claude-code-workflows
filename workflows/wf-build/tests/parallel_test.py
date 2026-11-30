@@ -32,7 +32,9 @@ time.sleep(beh.get("sleep", 0))
 for p, c in beh.get("files", {}).items():
     os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
     open(p, "w", newline="\n").write(c)
-if beh.get("files") and beh.get("commit", True):
+for a, b in beh.get("mv", {}).items():
+    os.makedirs(os.path.dirname(b) or ".", exist_ok=True); g("mv", a, b)
+if (beh.get("files") or beh.get("mv")) and beh.get("commit", True):
     g("add", "-A"); g("commit", "-q", "-m", "child " + cid)
 if beh.get("dirty"): open("untracked.tmp", "w").write("x")
 if beh.get("newfup"):
@@ -46,7 +48,8 @@ sys.exit(beh.get("exit", 0))
 
 CHECK_PY = ("import os, sys\n"
             "if os.path.exists('bad.flag'): sys.exit(1)\n"
-            "if os.path.exists('x.flag') and os.path.exists('y.flag'): sys.exit(1)\n")
+            "if os.path.exists('x.flag') and os.path.exists('y.flag'): sys.exit(1)\n"
+            "if os.path.exists('dirty.flag'): open('shared.txt', 'a').write('touched by check\\n')\n")
 
 
 def check(name, condition, detail=""):
@@ -309,7 +312,7 @@ def t_cap(cx):
 
 
 def t_bad_children(cx):
-    names = {"red": ["red"], "nocommit": ["nocommit"], "dirty": ["dirty"], "cf": ["cf"]}
+    names = {"red": ["red"], "nocommit": ["nocommit"], "dirty": ["dirty"], "cf": ["cf", "bad.flag"]}
     r = cx.repo("bad", fups=[(n, o) for n, o in names.items()])
     cx.set_beh(red={"files": {"red/f.txt": "z\n"}, "result": "red"}, nocommit={}, dirty={"files": {"dirty/f.txt": "z\n"}, "dirty": True},
                cf={"files": {"cf/f.txt": "z\n", "bad.flag": "1"}})
@@ -502,11 +505,11 @@ def t_abort(cx):
 def t_git_helper(cx):
     r = cx.repo("gh")
     cx.git(r, "branch", "side")
-    check("K9 allowed set is pinned", wp.GIT_ALLOWED == {"worktree": ("add", "remove", "prune"), "merge": None, "revert": None, "rev-parse": None,
+    check("K9 allowed set is pinned", wp.GIT_ALLOWED == {"worktree": ("add", "remove", "prune"), "merge": None, "commit": None, "restore": None, "rev-parse": None,
                                                          "rev-list": None, "status": None, "diff": None, "log": None, "branch": None, "symbolic-ref": None})
     check("K9 forbidden set is pinned", wp.GIT_FORBIDDEN == {"--force", "-f", "-D", "--hard", "reset", "push", "pull", "fetch", "clean", "checkout"})
     check("K9 helper runs allowed commands", wp.git(["rev-parse", "--abbrev-ref", "HEAD"], r).out != "" and wp.git(["branch", "-d", "side"], r).rc == 0)
-    bad = [["reset", "--hard"], ["push"], ["pull"], ["fetch"], ["clean", "-fd"], ["checkout", "x"], ["commit", "-m", "x"], ["add", "."], ["stash"],
+    bad = [["reset", "--hard"], ["push"], ["pull"], ["fetch"], ["clean", "-fd"], ["checkout", "x"], ["revert", "HEAD"], ["add", "."], ["stash"],
            ["config", "x", "y"], ["tag", "x"], ["rm", "x"], ["worktree", "list"], ["worktree"], [], ["branch", "-D", "x"], ["branch", "-d", "-f", "x"],
            ["worktree", "remove", "--force", "p"], ["worktree", "remove", "-f", "p"], ["worktree", "add", "-f", "p"], ["merge", "--hard", "x"],
            ["status", "reset"], ["status", "checkout"], ["merge", "push"], ["branch", "--force=1"], ["worktree", "remove", "-ff", "p"]]
@@ -587,13 +590,61 @@ def t_relaunch_safety(cx):
     check("adopt: a dead pid with a result is adopted as done", wp.adopt(c) == ("done", None))
 
 
+def t_review_gate(cx):
+    """Review findings F1-F4 and F18: renames, check order, no-commit merges, pinned shas, ask rules."""
+    settings = json.loads((SCRIPTS.parent.parent.parent / "settings.fragment.json").read_text(encoding="utf-8"))
+    ask = settings["permissions"]["ask"]
+    for sub in ("start", "apply --child", "abort"):
+        check(f"F2 settings ask before wf_parallel.py {sub}", f"Bash(python3 ~/.claude/skills/wf-build/scripts/wf_parallel.py {sub}:*)" in ask, ask)
+    r = cx.repo("gate", fups=[("rn", ["rn"]), ("rp", ["rp"]), ("ap", ["ap"]), ("dt", ["dt"]), ("ok", ["ok"]), ("cm", ["cm"])])
+    cx.set_beh(rn={"mv": {"protected/keep.txt": "rn/keep.txt"}},
+               rp={"mv": {"shared.txt": "rp/shared.txt"}},
+               ap={"files": {"ap/f.txt": "z\n", "CLAUDE.md": "changed\n", "bad.flag": "x"}},
+               dt={"files": {"dt/f.txt": "z\n", "dirty.flag": "x"}},
+               ok={"files": {"ok/f.txt": "z\n"}},
+               cm={"files": {"cm/f.txt": "z\n"}})
+    items = [("rn", ["rn"], "R1"), ("rp", ["rp"], "R1"), ("ap", ["ap"], "R1"), ("dt", ["dt", "dirty.flag"], "R1"),
+             ("ok", ["ok"], "R1"), ("cm", ["cm"], "R1")]
+    rc, s = cx.run(r, ["start", "--batch", str(cx.batch_file("gate.json", items))])
+    check("gate: start", rc == 0, s)
+    s = cx.settle(r)
+    st = statuses(s)
+    reg = cx.reg(r)
+    by = {c["followup_ids"][0]: c for c in reg["children"]}
+    check("F1 a rename out of a protected path needs approval", by["rn"]["status"] == "needs_approval" and "protected/keep.txt" in by["rn"]["files"], by["rn"])
+    check("F1 a rename out of an unowned path needs approval", by["rp"]["status"] == "needs_approval" and "shared.txt" in by["rp"]["files"], by["rp"])
+    check("F3 floor: CLAUDE.md is always protected", by["ap"]["status"] == "needs_approval" and "CLAUDE.md" in by["ap"]["reason"], by["ap"])
+    check("F3 checks do not run before approval (its failing check did not make it needs_user)", by["ap"]["status"] == "needs_approval", by["ap"])
+    check("F4 a check that dirties tracked files fails the merge", by["dt"]["status"] == "needs_user" and "modified tracked files" in by["dt"]["reason"], by["dt"])
+    iw = reg["integration_worktree"]
+    check("F4 the failed merge left the integration worktree clean", cx.git(Path(iw), "status", "--porcelain", "--untracked-files=no") == "", cx.git(Path(iw), "status", "--porcelain"))
+    check("F4 the failed child's commits never reached the integration branch", not exists_in(iw, "dt/f.txt"))
+    check("F4 nothing marked the integration worktree broken", not reg.get("integration_broken"), reg.get("integration_broken"))
+    check("F4 other children still integrate", by["ok"]["status"] == "integrated" and by["cm"]["status"] == "integrated", st)
+    check("F18 evaluated sha is recorded", all(by[k].get("eval_sha") for k in ("rn", "ok")))
+    log = cx.git(Path(iw), "log", "--format=%P", "-1")
+    check("F18 integration merges the evaluated sha", by["cm"]["eval_sha"] in log.split() or by["ok"]["eval_sha"] in log.split(), log)
+    # The branch moves after evaluation: apply --child must refuse.
+    wt = Path(by["rn"]["worktree"])
+    (wt / "rn" / "later.txt").write_text("later", encoding="utf-8")
+    cx.git(wt, "add", "-A"); cx.git(wt, "commit", "-q", "-m", "later")
+    rc, a = cx.run(r, ["apply", "--child", by["rn"]["id"]])
+    check("F18 apply --child refuses a branch that moved since evaluation", rc != 0 and "moved" in a.get("error", ""), a)
+    # Approved child with failing checks: checks run only now, and it becomes needs_user.
+    rc, a = cx.run(r, ["apply", "--child", by["ap"]["id"]])
+    check("F3 checks run after approval and block a failing child", rc != 0 and cx.reg(r)["children"][[c["id"] for c in reg["children"]].index(by["ap"]["id"])]["status"] == "needs_user", a)
+    rc, a = cx.run(r, ["apply"])
+    check("gate: apply brings in only the integrated children", rc == 0 and sorted(a.get("applied", [])) == sorted([by["ok"]["id"], by["cm"]["id"]])
+          and exists_in(r, "ok/f.txt") and not exists_in(r, "dt/f.txt") and not exists_in(r, "ap/f.txt") and exists_in(r, "protected/keep.txt"), a)
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="wf-build-par-")).resolve()
     cx = Ctx(tmp)
     t0 = time.time()
     try:
         for fn in (t_git_helper, t_default_argv, t_disabled, t_propose_and_offload, t_cap, t_bad_children, t_pairs, t_approval,
-                   t_exit_without_result, t_supervisor_death, t_relaunch_safety, t_abort):
+                   t_exit_without_result, t_supervisor_death, t_relaunch_safety, t_review_gate, t_abort):
             t1 = time.time()
             try: fn(cx)
             except Exception as ex:

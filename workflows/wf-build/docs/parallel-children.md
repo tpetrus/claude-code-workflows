@@ -73,7 +73,9 @@ held at a time. The CLI and output of existing commands are unchanged, except:
  "children": [{"id": "c<6 hex>", "followup_ids": [], "owned_paths": [], "forbidden_paths": [], "risk": "R1",
    "branch": "wf-build/child-<id>", "worktree": "<ROOT>/wt/<id>", "state_dir": "<ROOT>/children/<id>",
    "pid": 0, "base_sha": "", "status": "queued", "reason": "", "exit_code": null, "files": [],
-   "result_path": "<state_dir>/result.json", "log_path": "<state_dir>/log.txt", "merge_sha": null}]}
+   "result_path": "<state_dir>/result.json", "log_path": "<state_dir>/log.txt", "merge_sha": null,
+   "eval_sha": null}],
+ "integration_broken": null}
 ```
 
 Child status values and transitions:
@@ -158,21 +160,58 @@ When a child is `done`, the supervisor validates it, and any failure makes it `n
 
 1. `result.json` exists and `status == "green"`.
 2. The child worktree is clean (`git status --porcelain` is empty).
-3. The branch has commits ahead of `base_sha` (`git rev-list --count base_sha..branch > 0`).
-4. Every check passes when re-run in the child worktree (`shell=True`, timeout 1800 s).
+3. The branch has commits ahead of `base_sha`. The branch head is pinned as `eval_sha`, and everything after this
+   uses that sha, not the branch name.
 
-Classification uses `files = git diff --name-only base_sha..branch`. A child is **auto-applicable** only if its
-risk is `R0` or `R1`, every file matches one of its owned paths (equal, under a folder prefix, or `fnmatch`), and
-no file matches a protected path or a packet forbidden path (`fnmatch`, where `*` may cross `/`, so matching
-over-approximates and fails safe). Otherwise it is `needs_approval` and is **not** merged until `apply --child`.
+**Classify before running anything.** It runs `files = git diff --name-only --no-renames -z base_sha..eval_sha`.
+With `--no-renames`, both sides of a rename are listed, so moving a protected or unowned file into an owned path is
+still caught. A child is **auto-applicable** only if:
 
-An auto child is merged into the integration worktree (`git merge --no-ff --no-edit <branch>`). On conflict the
-supervisor runs `git merge --abort`, and the child becomes `needs_user`. Otherwise the checks are re-run in the
-integration worktree. If they fail, the supervisor runs `git revert -m 1 --no-edit HEAD`, and the child becomes
-`needs_user`. If they pass, it becomes `integrated`, with `merge_sha`. A `needs_user` or `failed` child marks its
-parent follow-ups `blocked` with the reason as evidence, and its branch and worktree are kept.
+- its risk is `R0` or `R1`,
+- every file matches one of its owned paths (equal, under a folder prefix, or `fnmatch`), and
+- no file matches a protected path, a packet forbidden path, or the built-in floor (`CLAUDE.md`, `.claude/**`,
+  `.github/**`).
 
-The supervisor calls git only through one helper that allows exactly these subcommands: `worktree add|remove|prune`,
-`merge` (including `--abort`), `revert`, `rev-parse`, `rev-list`, `status`, `diff`, `log`, `branch` (create or `-d`),
-and `symbolic-ref`. It refuses `--force`, `-f`, `-D`, `--hard`, `reset`, `push`, `pull`, `fetch`, `clean` and
-`checkout`. It runs outside the policy hook, which is why the set is fixed and tested.
+Matching uses `fnmatch`, where `*` may cross `/`, so it over-approximates and fails safe. Any other child is
+`needs_approval`: its checks are **not** run and it is **not** merged until `apply --child`. Code from a child that
+needs approval therefore never runs before a human has approved it.
+
+An auto child then has every check re-run in its worktree (`shell=True`, timeout 1800 s), and a failure makes it
+`needs_user`. Next, the supervisor merges `eval_sha` into the integration worktree **without committing**
+(`git merge --no-ff --no-commit`) and runs the checks on the result.
+
+- If the checks pass and they left no tracked change (`git diff --name-only` is empty), it commits the merge, and
+  the child becomes `integrated` with `merge_sha`.
+- On a conflict, a failed check, or a check that changed tracked files, it undoes the merge, and the child becomes
+  `needs_user`. Undoing is `git merge --abort`, then `git restore --source=HEAD --staged --worktree -- .` (only in
+  the integration worktree, which never holds user work), then `--abort` again.
+- If the worktree is still not clean after that, the registry records `integration_broken`. Every later merge then
+  refuses with `needs_user` until someone repairs it by hand.
+
+Nothing that failed is ever committed to the integration branch. A `needs_user` or `failed` child marks its parent
+follow-ups `blocked`, with the reason as evidence, and its branch and worktree are kept.
+
+`apply --child <id>` refuses unless the branch is still at `eval_sha`, so what gets merged is what was shown for
+approval. It then runs the same no-commit merge and checks.
+
+**Approval is enforced, not just asked for.** `settings.fragment.json` puts these commands under `ask`, which
+overrides the allow entry for the script, so they always raise a Claude Code permission prompt:
+
+- `wf_parallel.py start:*`, which starts children
+- `wf_parallel.py apply --child:*`, which merges work that needs approval
+- `wf_parallel.py abort:*`, which stops processes
+
+Plain `apply` only merges children the gate already classified as auto.
+
+The supervisor calls git only through one helper. It allows exactly these subcommands:
+
+- `worktree add|remove|prune`
+- `merge` (including `--abort` and `--no-commit`)
+- `commit`
+- `restore`
+- `rev-parse`, `rev-list`, `status`, `diff`, `log`
+- `branch` (create or `-d`)
+- `symbolic-ref`
+
+It refuses `--force`, `-f`, `-D`, `--hard`, `reset`, `push`, `pull`, `fetch`, `clean` and `checkout`. It runs outside
+the policy hook, which is why the set is fixed and tested.

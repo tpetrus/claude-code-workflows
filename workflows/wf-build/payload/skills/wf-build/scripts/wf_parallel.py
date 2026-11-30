@@ -15,11 +15,13 @@ except SystemExit:
     IMPORT_ERROR = "wf_build refused to load (WF_BUILD_CHILD=1 requires WF_BUILD_STATE_DIR)"
 
 # C8: the only git subcommands this script may run (None = any arguments), and the tokens it never passes.
-GIT_ALLOWED = {"worktree": ("add", "remove", "prune"), "merge": None, "revert": None, "rev-parse": None,
+GIT_ALLOWED = {"worktree": ("add", "remove", "prune"), "merge": None, "commit": None, "restore": None, "rev-parse": None,
                "rev-list": None, "status": None, "diff": None, "log": None, "branch": None, "symbolic-ref": None}
 GIT_FORBIDDEN = frozenset({"--force", "-f", "-D", "--hard", "reset", "push", "pull", "fetch", "clean", "checkout"})
 
 ACTIVE = ("queued", "running", "done")
+# Always protected, whatever CLAUDE.md says: they define the checks, the agent setup and CI.
+PROTECTED_FLOOR = ("CLAUDE.md", ".claude/**", ".github/**")
 CHECK_TIMEOUT = 1800
 DEFAULT_FUP = {"schema_version": 1, "privacy": "metadata-only; never store prompts/source/secrets/transcripts", "items": []}
 GitResult = namedtuple("GitResult", "rc out err")
@@ -339,7 +341,7 @@ def cmd_start(batch_file):
                          "risk": risk, "branch": "wf-build/child-" + cid, "worktree": os.path.join(wf_build.ROOT, "wt", cid),
                          "state_dir": sd, "pid": 0, "base_sha": "", "status": "queued", "reason": "", "exit_code": None,
                          "files": [], "result_path": os.path.join(sd, "result.json"), "log_path": os.path.join(sd, "log.txt"),
-                         "merge_sha": None})
+                         "merge_sha": None, "eval_sha": None})
         if not children[-1]["owned_paths"]:
             raise Err("child %s has no owned paths" % cid)
     if git(["status", "--porcelain", "--untracked-files=no"], top).out:
@@ -466,59 +468,110 @@ def match_any(path, pats):
     return any(path_match(path, p) for p in pats)
 
 
-def merge_into_integration(reg, c):
+def changed_files(base, sha, cwd):
+    """Every path the child touched. --no-renames lists both sides of a rename, so moving a protected or unowned
+    file into an owned path is still seen; -z keeps unusual names intact."""
+    out = git(["diff", "--name-only", "--no-renames", "-z", "%s..%s" % (base, sha)], cwd).out
+    return [norm(x) for x in out.split("\0") if x.strip()]
+
+
+def mark_broken(reason):
+    def fn(reg):
+        reg["integration_broken"] = reason
+    upd(fn)
+
+
+def reset_integration(iw):
+    """Undo an uncommitted merge and anything the checks changed. Only ever run in the supervisor-owned integration
+    worktree, which holds no user work. True when the worktree is clean again."""
+    git(["merge", "--abort"], iw, check=False)
+    git(["restore", "--source=HEAD", "--staged", "--worktree", "--", "."], iw, check=False)
+    git(["merge", "--abort"], iw, check=False)
+    return not git(["status", "--porcelain", "--untracked-files=no"], iw).out and \
+        git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], iw, check=False).rc != 0
+
+
+def merge_into_integration(reg, c, sha):
+    """Merge the evaluated sha without committing, run the checks on the result, then commit or abort. Nothing that
+    failed is ever committed to the integration branch."""
     iw = reg["integration_worktree"]
-    r = git(["merge", "--no-ff", "--no-edit", c["branch"]], iw, check=False)
+    if reg.get("integration_broken"):
+        return False, "integration worktree needs manual repair: " + reg["integration_broken"], None
+    if git(["status", "--porcelain", "--untracked-files=no"], iw).out or (
+            git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], iw, check=False).rc == 0):
+        mark_broken("not clean before merging " + c["id"])
+        return False, "integration worktree is not clean", None
+    r = git(["merge", "--no-ff", "--no-commit", sha], iw, check=False)
     if r.rc:
-        git(["merge", "--abort"], iw, check=False)
+        if not reset_integration(iw):
+            mark_broken("could not undo the conflicted merge of " + c["id"])
         detail = (r.out or r.err).splitlines()[0][:200] if (r.out or r.err) else ""
         return False, ("merge conflict into integration: " + detail).rstrip(": "), None
     bad = run_checks(reg["checks"], iw)
+    if not bad:
+        dirty = git(["diff", "--name-only"], iw).out
+        if dirty:
+            bad = "checks modified tracked files: " + ", ".join(dirty.splitlines()[:5])
     if bad:
-        rv = git(["revert", "-m", "1", "--no-edit", "HEAD"], iw, check=False)
-        return False, "after merge, " + bad + ("" if not rv.rc else " (revert failed: %s)" % rv.err), None
+        if not reset_integration(iw):
+            mark_broken("could not undo the failed merge of " + c["id"])
+            bad += " (integration worktree left for manual repair)"
+        return False, "after merge, " + bad, None
+    cm = git(["commit", "-q", "-m", "Merge %s (%s) into integration" % (c["branch"], sha[:12])], iw, check=False)
+    if cm.rc:
+        if not reset_integration(iw):
+            mark_broken("commit of the merge of %s failed" % c["id"])
+        return False, "integration commit failed: " + (cm.err or cm.out)[:200], None
     return True, "", git(["rev-parse", "HEAD"], iw).out
 
 
-def evaluate(reg, c):
-    """C8 validation. Returns (status, reason, files)."""
-    wt, base = c["worktree"], c["base_sha"]
-    res = read_json(c["result_path"], None)
-    if not isinstance(res, dict) or res.get("status") != "green":
-        return "needs_user", "child did not report green: %s" % (res.get("summary", "no result.json") if isinstance(res, dict) else "no result.json"), []
-    if not os.path.isdir(wt):
-        return "needs_user", "child worktree is missing", []
-    if git(["status", "--porcelain"], wt).out:
-        return "needs_user", "child worktree is not clean", []
-    if int(git(["rev-list", "--count", "%s..%s" % (base, c["branch"])], wt).out or 0) <= 0:
-        return "needs_user", "child made no commits", []
-    bad = run_checks(reg["checks"], wt)
-    if bad:
-        return "needs_user", "in child worktree, " + bad, []
-    files = [norm(x) for x in git(["diff", "--name-only", "%s..%s" % (base, c["branch"])], wt).out.splitlines() if x.strip()]
+def gate_reasons(reg, c, files):
     why = []
     if risk_num(c["risk"]) > 1:
         why.append("risk %s needs approval" % c["risk"])
     out = [f for f in files if not match_any(f, c["owned_paths"])]
     if out:
         why.append("files outside owned paths: " + ", ".join(out[:5]))
-    prot = [f for f in files if match_any(f, reg.get("protected_paths", [])) or match_any(f, c["forbidden_paths"])]
+    prot = [f for f in files if match_any(f, list(PROTECTED_FLOOR) + list(reg.get("protected_paths", [])))
+            or match_any(f, c["forbidden_paths"])]
     if prot:
         why.append("protected or forbidden paths: " + ", ".join(prot[:5]))
+    return why
+
+
+def evaluate(reg, c):
+    """C8 validation. Returns (status, reason, files, sha). The diff is classified before any check runs, so code
+    from a child that needs approval is never executed before a human has approved it."""
+    wt, base = c["worktree"], c["base_sha"]
+    res = read_json(c["result_path"], None)
+    if not isinstance(res, dict) or res.get("status") != "green":
+        return "needs_user", "child did not report green: %s" % (res.get("summary", "no result.json") if isinstance(res, dict) else "no result.json"), [], None
+    if not os.path.isdir(wt):
+        return "needs_user", "child worktree is missing", [], None
+    if git(["status", "--porcelain"], wt).out:
+        return "needs_user", "child worktree is not clean", [], None
+    sha = git(["rev-parse", c["branch"]], wt).out
+    if int(git(["rev-list", "--count", "%s..%s" % (base, sha)], wt).out or 0) <= 0:
+        return "needs_user", "child made no commits", [], sha
+    files = changed_files(base, sha, wt)
+    why = gate_reasons(reg, c, files)
     if why:
-        return "needs_approval", "; ".join(why), files
-    return "auto", "", files
+        return "needs_approval", "; ".join(why), files, sha
+    bad = run_checks(reg["checks"], wt)
+    if bad:
+        return "needs_user", "in child worktree, " + bad, files, sha
+    return "auto", "", files, sha
 
 
 def integrate(reg, c):
     with integ_lock():
-        status, reason, files = evaluate(reg, c)
+        reg = read_reg()
+        status, reason, files, sha = evaluate(reg, c)
+        merge_sha = None
         if status == "auto":
-            ok, reason, sha = merge_into_integration(reg, c)
-            status, merge_sha = ("integrated", sha) if ok else ("needs_user", None)
-        else:
-            merge_sha = None
-    set_child(c["id"], status=status, reason=reason, files=files, merge_sha=merge_sha)
+            ok, reason, merge_sha = merge_into_integration(reg, c, sha)
+            status = "integrated" if ok else "needs_user"
+    set_child(c["id"], status=status, reason=reason, files=files, merge_sha=merge_sha, eval_sha=sha)
     if status == "needs_user":
         block_followups(c, reason)
 
@@ -667,7 +720,9 @@ def cmd_apply(only_child):
                 raise Err("unknown child " + only_child)
             if c["status"] != "needs_approval":
                 raise Err("child %s is %s, not needs_approval" % (only_child, c["status"]))
-            ok, reason, sha = merge_into_integration(reg, c)
+            if not c.get("eval_sha") or git(["rev-parse", c["branch"]], top).out != c["eval_sha"]:
+                raise Err("branch %s moved since it was evaluated; it is not what was shown for approval" % c["branch"])
+            ok, reason, sha = merge_into_integration(reg, c, c["eval_sha"])
             if not ok:
                 set_child(c["id"], status="needs_user", reason=reason)
                 block_followups(c, reason)

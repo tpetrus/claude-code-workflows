@@ -28,7 +28,7 @@
     },
     {
       "path": "skills/wf-build/SKILL.md",
-      "sha256": "8b2d9483874ac078797145de7a663594d1dca3ed63dbf63350a63a046b3b094e"
+      "sha256": "fbac7571a73a7debf874177694764a286b23e68f5bcd14a9f4b87f532373bec1"
     },
     {
       "path": "skills/wf-build/assets/followup-packet.json",
@@ -48,11 +48,11 @@
     },
     {
       "path": "skills/wf-build/scripts/wf_parallel.py",
-      "sha256": "4d9b2dbed2c237330fe06f3beeae702a95d9657fcc6e3710811adff294c5b2ce"
+      "sha256": "7ece852a617de94c9157215d4f977daf8934374a3629a91540361939148d6c5d"
     },
     {
       "path": "wf-build/README.md",
-      "sha256": "460c43a140ec1a71ef6735af218a27c0620f223e0279ed2c1de9c09345e5c9b8"
+      "sha256": "0f2085fe1d570e893fd6c577983b933cd15041bbde5226f2635ee08600f67690"
     },
     {
       "path": "wf-build/docs/WHEN-TO-USE.md",
@@ -68,7 +68,7 @@
     },
     {
       "path": "wf-build/docs/parallel-children.md",
-      "sha256": "bb20e622899933df2b827c7eaa0c874c0a35b6cf148b7e60496f4539fcb64100"
+      "sha256": "5f3081f72a26edf78d671ab9be31e9a933cde547cce44e488d075ec99278f129"
     },
     {
       "path": "wf-build/routing.json",
