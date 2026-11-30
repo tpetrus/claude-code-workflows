@@ -48,7 +48,7 @@
     },
     {
       "path": "skills/wf-build/scripts/wf_parallel.py",
-      "sha256": "8e6a20c0a4ba1b1865142079519bdb30a6a9706cdce6625e65e1640dceb26b7f"
+      "sha256": "faf2882741e232476aefdc8a26f712e867a91010f38879cd96142b97e0ee5f6a"
     },
     {
       "path": "wf-build/README.md",
