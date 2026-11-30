@@ -36,46 +36,31 @@ def _read(p):
  try:
   with open(p,encoding='utf-8') as f: return f.read()
  except OSError: return None
-def _unlink(p):
- for i in range(200):
-  try: return os.unlink(p)
-  except FileNotFoundError: return
-  except PermissionError: time.sleep(0.01)
-def _stale(lp,raw,stale):
- try: d=json.loads(raw); pid,t=d['pid'],float(d['time'])
- except Exception:
-  try: return time.time()-os.path.getmtime(lp)>stale
-  except OSError: return False
- return (not pid_alive(pid)) or time.time()-t>stale
 @contextlib.contextmanager
-def file_lock(path,stale=120,timeout=60):
+def file_lock(path,stale=None,timeout=60):
+ """Exclusive inter-process lock on <path>.lock: a kernel advisory lock (msvcrt.locking on Windows, fcntl.flock
+ elsewhere) on a lock file that is never deleted. The kernel drops it when the holder exits, so a crash never leaves
+ a stale lock and a live holder is never robbed. `stale` is accepted for compatibility and ignored."""
  lp=path+'.lock'; os.makedirs(os.path.dirname(os.path.abspath(lp)),exist_ok=True)
- mine=json.dumps({'pid':os.getpid(),'time':time.time()}); end=time.time()+timeout
- while True:
-  try:
-   fd=os.open(lp,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
-   try: os.write(fd,mine.encode('utf-8'))
-   finally: os.close(fd)
-   break
-  except (FileExistsError,PermissionError):
-   raw=_read(lp)
-   if raw is not None and _stale(lp,raw,stale):
-    br=lp+'.'+uuid.uuid4().hex+'.broken'
-    try: os.rename(lp,br)
-    except OSError: br=None
-    if br:
-     if _read(br)!=raw:
-      try:
-       if os.name=='nt': os.rename(br,lp)
-       else: os.link(br,lp)
-      except OSError: pass
-     _unlink(br)
-     continue
-   if time.time()>=end: raise SystemExit('Timed out waiting for lock '+lp)
-   time.sleep(0.05)
- try: yield
- finally:
-  if _read(lp)==mine: _unlink(lp)
+ fd=os.open(lp,os.O_RDWR|os.O_CREAT,0o644); end=time.time()+timeout
+ try:
+  while True:
+   try:
+    if os.name=='nt':
+     import msvcrt; os.lseek(fd,0,0); msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+    else:
+     import fcntl; fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    break
+   except OSError:
+    if time.time()>=end: raise SystemExit('Timed out waiting for lock '+lp)
+    time.sleep(0.02)
+  try: yield
+  finally:
+   if os.name=='nt':
+    import msvcrt; os.lseek(fd,0,0); msvcrt.locking(fd,msvcrt.LK_UNLCK,1)
+   else:
+    import fcntl; fcntl.flock(fd,fcntl.LOCK_UN)
+ finally: os.close(fd)
 def atomic_write_json(path,data):
  os.makedirs(os.path.dirname(os.path.abspath(path)),exist_ok=True)
  tmp=path+'.'+uuid.uuid4().hex+'.tmp'

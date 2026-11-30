@@ -49,7 +49,7 @@ def main():
         # 1. concurrency
         sd1 = tmp / "sd1"
         procs = []
-        for w in range(4):
+        for w in range(8):
             procs.append(subprocess.Popen([sys.executable, "-B", "-c", (
                 "import sys,subprocess,json\n"
                 f"for i in range(15):\n"
@@ -62,8 +62,10 @@ def main():
             items = json.loads((sd1 / "followups.json").read_text(encoding="utf-8"))["items"]
         except Exception as ex:
             items = []; check("followups.json is valid JSON", False, str(ex))
-        check("all 60 concurrent follow-ups present", len({q["id"] for q in items}) == 60, str(len(items)))
-        check("no lock file is left behind", not (sd1 / "followups.json.lock").exists())
+        check("all 120 concurrent follow-ups present", len({q["id"] for q in items}) == 120, str(len(items)))
+        probe1 = f"import wf_build\nwith wf_build.file_lock({str(sd1 / 'followups.json')!r}, timeout=1): print('got')\n"
+        r = py(probe1)
+        check("no lock is left held after the workers exit", r.returncode == 0 and "got" in r.stdout, r.stdout + r.stderr)
         counter = tmp / "children-like.json"
         code = ("import wf_build,sys\n"
                 f"for i in range(25): wf_build.locked_update({str(counter)!r}, lambda d: d.__setitem__('n', d['n']+1), {{'n':0}})\n")
@@ -73,29 +75,25 @@ def main():
         check("concurrent locked_update workers succeed", all(q.returncode == 0 for q in cp), str(errs))
         check("locked_update counter is exact", json.loads(counter.read_text(encoding="utf-8")) == {"n": 100})
 
-        # 2. stale locks
+        # 2. crashed and live holders (kernel locks: never stale, never stolen)
         sd2 = tmp / "sd2"; sd2.mkdir()
         dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
         (sd2 / "followups.json.lock").write_text(json.dumps({"pid": dead.pid, "time": time.time()}), encoding="utf-8")
         code, _, err = run(["followup-add", "--json", packet("S1")], extra={"WF_BUILD_STATE_DIR": str(sd2)})
-        check("lock held by a dead pid is broken", code == 0, err)
-        lock = sd2 / "followups.json.lock"
-        probe = ("import wf_build\n"
-                 f"with wf_build.file_lock({str(sd2 / 'followups.json')!r}, stale=STALE, timeout=1): print('got')\n")
-        lock.write_text(json.dumps({"pid": os.getpid(), "time": time.time()}), encoding="utf-8")
-        t0 = time.time()
-        r = py(probe.replace("STALE", "120"))
-        check("fresh lock with a live pid is not broken", r.returncode != 0 and "got" not in r.stdout and "Timed out" in r.stderr, r.stdout + r.stderr)
-        check("live lock is left in place", lock.exists())
-        lock.write_text(json.dumps({"pid": os.getpid(), "time": time.time() - 500}), encoding="utf-8")
-        r = py(probe.replace("STALE", "120"))
-        check("old lock with a live pid is broken", r.returncode == 0 and "got" in r.stdout, r.stdout + r.stderr)
-        lock.write_text("not json", encoding="utf-8")
-        r = py(probe.replace("STALE", "120"))
-        check("fresh unreadable lock is not broken", r.returncode != 0, r.stdout + r.stderr)
-        r = py(probe.replace("STALE", "0"))
-        check("unreadable lock older than stale is broken", r.returncode == 0 and "got" in r.stdout, r.stdout + r.stderr)
-        check("no stray .broken files", not list(sd2.glob("*.broken")))
+        check("a leftover lock file from a dead process does not block", code == 0, err)
+        target = str(sd2 / "followups.json")
+        probe = f"import wf_build\nwith wf_build.file_lock({target!r}, timeout=1): print('got')\n"
+        holder = subprocess.Popen([sys.executable, "-B", "-c", f"import sys,time; sys.path.insert(0, {str(SCRIPTS)!r})\nimport wf_build\n"
+                                   f"with wf_build.file_lock({target!r}):\n print('held', flush=True); time.sleep(60)\n"],
+                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        check("holder acquired the lock", holder.stdout.readline().strip() == "held")
+        r = py(probe)
+        check("a live holder's lock is never taken", r.returncode != 0 and "got" not in r.stdout and "Timed out" in r.stderr, r.stdout + r.stderr)
+        r = py(probe.replace("timeout=1", "timeout=1, stale=0"))
+        check("a live holder's lock is not taken even with stale=0", r.returncode != 0 and "got" not in r.stdout, r.stdout + r.stderr)
+        holder.kill(); holder.communicate()
+        r = py(probe.replace("timeout=1", "timeout=10"))
+        check("a killed holder's lock is released by the OS", r.returncode == 0 and "got" in r.stdout, r.stdout + r.stderr)
 
         # 3. pid_alive
         sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

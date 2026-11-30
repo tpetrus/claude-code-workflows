@@ -185,7 +185,7 @@ It ships with `children: 0`, which keeps today's behavior exactly. Recommended v
 
 - A `PreToolUse` hook blocks a short list of destructive or exfiltration-prone operations (forced pushes, hard resets, infrastructure apply/destroy, cluster deletes, dropping databases, piping downloads into a shell) and reads or writes of secret-bearing paths (dotenv files, SSH keys, credential and private-key files). The exact patterns are in `payload/hooks/wf-build-policy.py`.
 - Hook telemetry is metadata only (time, phase, tool name, success); never prompts, source, arguments, or output.
-- State is scoped per project root under `~/.claude/wf-build/state/<project>-<hash>/`; worktrees of the same repo share it, except child runs, which get their own dir through `WF_BUILD_STATE_DIR`. Writes are locked (PID-aware lock files, atomic replace), so concurrent runs in one repo do not lose updates.
+- State is scoped per project root under `~/.claude/wf-build/state/<project>-<hash>/`; worktrees of the same repo share it, except child runs, which get their own dir through `WF_BUILD_STATE_DIR`. Writes are locked (OS file locks, released if a holder dies, plus atomic replace), so concurrent runs in one repo do not lose updates.
 - No static hook can catch everything. Treat it as a backstop, not a sandbox. Note the hook scans the whole tool input, so it can also block *writing about* those operations (this README had to be reworded to get past it).
 
 ## What gets installed

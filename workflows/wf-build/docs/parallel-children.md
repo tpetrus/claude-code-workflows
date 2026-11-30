@@ -30,14 +30,13 @@ is the cap on concurrently running children. The builder and mechanical caps sti
 - `pid_alive(pid) -> bool`. POSIX: `os.kill(pid, 0)`, where `PermissionError` means alive. Windows: `ctypes`
   `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` plus `GetExitCodeProcess == STILL_ACTIVE (259)`. Never
   `os.kill` on Windows, because it terminates the process. `pid <= 0` or `None` means not alive.
-- `file_lock(path, stale=120, timeout=60)`, a context manager. It creates `<path>.lock` with
-  `O_CREAT|O_EXCL|O_WRONLY` and writes `{"pid", "time"}` as JSON. If the lock exists, it is broken only when its
-  holder PID is not alive, or it is older than `stale` seconds (or unreadable and older than `stale` by mtime).
-  To break it, rename it atomically to `<path>.lock.<uuid4>.broken`, re-read the renamed file, and if its content
-  differs from the stale content that was observed (someone else took the lock in between), put it back without
-  overwriting (`os.link` then unlink on POSIX, `os.rename` on Windows; if the restore fails because a lock
-  exists, just discard it). Then unlink and retry. Polls every 50 ms and raises `SystemExit` with a message after
-  `timeout` seconds. Release unlinks the lock only if it still holds our own pid and time.
+- `file_lock(path, stale=None, timeout=60)`, a context manager: an exclusive kernel advisory lock on `<path>.lock`
+  (`msvcrt.locking` on Windows, `fcntl.flock` elsewhere). The lock file is never deleted. The OS drops the lock when
+  the holder exits, so a crash never leaves a stale lock and a live holder is never robbed. It polls every 20 ms and
+  raises `SystemExit` with a message after `timeout` seconds. `stale` is accepted for compatibility and ignored.
+  (Revision: the first design, an `O_EXCL` lock file broken by PID or age via rename, lost writes under load, because
+  a waiter could rename away a new holder's lock after the old holder exited. No rename-based break can be made
+  atomic, so it was replaced.)
 - `atomic_write_json(path, data)`. Writes `<path>.<uuid4>.tmp` in the same folder, then `os.replace`. On Windows
   it retries `os.replace` up to 20 times, 50 ms apart, on `PermissionError`.
 - `locked_update(path, fn, default)`. Under `file_lock(path)`: read the JSON (or `copy.deepcopy(default)` if
