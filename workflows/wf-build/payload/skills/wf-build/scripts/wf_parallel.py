@@ -47,6 +47,15 @@ def git(args, cwd, check=True):
     sub = GIT_ALLOWED[args[0]]
     if sub is not None and (len(args) < 2 or args[1] not in sub):
         raise GitRefused("git " + args[0] + " form not allowed: " + " ".join(args[1:2]))
+    if args[0] in ("restore", "commit"):  # N5: only the two exact forms, only in the integration worktree
+        if args[0] == "restore" and args != ["restore", "--source=HEAD", "--staged", "--worktree", "--", "."]:
+            raise GitRefused("git restore form not allowed")
+        if args[0] == "commit" and not (len(args) == 4 and args[:3] == ["commit", "-q", "-m"]):
+            raise GitRefused("git commit form not allowed")
+        reg = read_reg()
+        iw = reg.get("integration_worktree") if reg else None
+        if not iw or os.path.normcase(os.path.abspath(str(cwd))) != os.path.normcase(os.path.abspath(iw)):
+            raise GitRefused("git %s is only allowed in the integration worktree" % args[0])
     for a in args:
         if a in GIT_FORBIDDEN or a.startswith("--force") or (a.startswith("-") and not a.startswith("--") and ("f" in a[1:] or "D" in a[1:])):
             raise GitRefused("git token not allowed: " + a)
@@ -164,7 +173,7 @@ def read_json(path, default):
             return default
         except (OSError, ValueError):
             time.sleep(0.05)
-    return default
+    raise Err("unreadable state file: %s" % path)
 
 
 def read_reg():
@@ -182,7 +191,7 @@ def child_of(reg, cid):
 
 def set_child(cid, **kw):
     def fn(reg):
-        c = child_of(reg, cid)
+        c = child_of({"children": reg.get("children") or []}, cid)
         if c is not None:
             c.update(kw)
     upd(fn)
@@ -472,7 +481,7 @@ def changed_files(base, sha, cwd):
     """Every path the child touched. --no-renames lists both sides of a rename, so moving a protected or unowned
     file into an owned path is still seen; -z keeps unusual names intact."""
     out = git(["diff", "--name-only", "--no-renames", "-z", "%s..%s" % (base, sha)], cwd).out
-    return [norm(x) for x in out.split("\0") if x.strip()]
+    return [norm(x) for x in out.split("\0") if x]
 
 
 def mark_broken(reason):
@@ -585,68 +594,78 @@ def integrate(reg, c):
 def supervisor_loop(top):
     procs = {}
     while True:
-        reg = read_reg()
-        if not reg:
-            return
-        for c in reg["children"]:
-            if c["status"] != "running":
-                continue
-            p = procs.get(c["id"])
-            if p is not None:
-                rc = p.poll()
-                if rc is None:
-                    continue
-            elif wf_build.pid_alive(c.get("pid")):
-                continue
-            else:
-                rc = None
-            procs.pop(c["id"], None)
-            if os.path.isfile(c["result_path"]):
-                set_child(c["id"], status="done", exit_code=rc)
-            else:
-                reason = "child exited without result.json (exit code %s)" % rc
-                set_child(c["id"], status="failed", exit_code=rc, reason=reason)
-                block_followups(c, reason)
-        reg = read_reg()
-        running = sum(1 for c in reg["children"] if c["status"] == "running")
-        for c in reg["children"]:
-            if c["status"] != "queued" or running >= reg["cap"]:
-                continue
-            found = adopt(c)
-            if found:
-                set_child(c["id"], status=found[0], pid=found[1] or c.get("pid") or 0)
-                running += found[0] == "running"
-                continue
-            try:
-                p = launch(top, reg, c)
-            except Exception as ex:
-                reason = "launch failed: %s" % ex
-                set_child(c["id"], status="failed", reason=reason)
-                block_followups(c, reason)
-                continue
-            procs[c["id"]] = p
-            set_child(c["id"], status="running", pid=p.pid)
-            running += 1
-        reg = read_reg()
-        nxt = next((c for c in reg["children"] if c["status"] == "done"), None)
-        if nxt:
-            try:
-                integrate(reg, nxt)
-            except Exception as ex:
-                reason = "integration error: %s" % ex
-                set_child(nxt["id"], status="needs_user", reason=reason)
-                block_followups(nxt, reason)
-            continue
-        reg = read_reg()
-        if settled(reg):
-            def clear(r):
-                if settled(r) and r.get("supervisor_pid") in (os.getpid(), 0):
-                    r["supervisor_pid"] = 0
-                    return True
-                return False
-            if upd(clear):
+        try:
+            if supervisor_tick(top, procs):
                 return
-        time.sleep(0.5)
+        except (SystemExit, Err):  # a lock timeout or a momentarily unreadable state file: try again next loop
+            time.sleep(1)
+
+
+def supervisor_tick(top, procs):
+    """One supervisor iteration. True when the loop should end."""
+    reg = read_reg()
+    if not reg:
+        return True
+    for c in reg["children"]:
+        if c["status"] != "running":
+            continue
+        p = procs.get(c["id"])
+        if p is not None:
+            rc = p.poll()
+            if rc is None:
+                continue
+        elif wf_build.pid_alive(c.get("pid")):
+            continue
+        else:
+            rc = None
+        procs.pop(c["id"], None)
+        if os.path.isfile(c["result_path"]):
+            set_child(c["id"], status="done", exit_code=rc)
+        else:
+            reason = "child exited without result.json (exit code %s)" % rc
+            set_child(c["id"], status="failed", exit_code=rc, reason=reason)
+            block_followups(c, reason)
+    reg = read_reg()
+    running = sum(1 for c in reg["children"] if c["status"] == "running")
+    for c in reg["children"]:
+        if c["status"] != "queued" or running >= reg["cap"]:
+            continue
+        found = adopt(c)
+        if found:
+            set_child(c["id"], status=found[0], pid=found[1] or c.get("pid") or 0)
+            running += found[0] == "running"
+            continue
+        try:
+            p = launch(top, reg, c)
+        except Exception as ex:
+            reason = "launch failed: %s" % ex
+            set_child(c["id"], status="failed", reason=reason)
+            block_followups(c, reason)
+            continue
+        procs[c["id"]] = p
+        set_child(c["id"], status="running", pid=p.pid)
+        running += 1
+    reg = read_reg()
+    nxt = next((c for c in reg["children"] if c["status"] == "done"), None)
+    if nxt:
+        try:
+            integrate(reg, nxt)
+        except Exception as ex:
+            reason = "integration error: %s" % ex
+            set_child(nxt["id"], status="needs_user", reason=reason)
+            block_followups(nxt, reason)
+        return False
+    reg = read_reg()
+    if settled(reg):
+        def clear(r):
+            if settled(r) and r.get("supervisor_pid") in (os.getpid(), 0):
+                r["supervisor_pid"] = 0
+                return True
+            return False
+        if upd(clear):
+            return True
+    time.sleep(0.5)
+    return False
 
 
 def cmd_run():
@@ -708,6 +727,28 @@ def cleanup_child(top, c):
     git(["branch", "-d", c["branch"]], top, check=False)
 
 
+FUP_LISTS = ("owned_paths", "forbidden_paths", "acceptance", "verify")
+
+
+def valid_followup(q):
+    if not isinstance(q, dict) or not all(isinstance(q.get(k), str) for k in ("id", "objective", "worker_class")):
+        return False
+    if not all(isinstance(q.get(k), list) for k in FUP_LISTS) or not q["owned_paths"] or not q["verify"]:
+        return False
+    return q.get("risk") in ("R0", "R1")
+
+
+def valid_followups(res, cap=20):
+    """(valid packets, number skipped) from a child result.json. Never raises."""
+    raw = res.get("new_followups") if isinstance(res, dict) else None
+    if not raw:
+        return [], 0
+    if not isinstance(raw, list):
+        return [], 1
+    good = [q for q in raw if valid_followup(q)][:cap]
+    return good, len(raw) - len(good)
+
+
 def cmd_apply(only_child):
     top = toplevel()
     reg = read_reg()
@@ -746,30 +787,42 @@ def cmd_apply(only_child):
             raise Err("merge into parent conflicted and was aborted: " + (r.err or r.out)[:200])
         msha = git(["rev-parse", "HEAD"], top).out
         ids = [c["id"] for c in integrated]
+        results, skipped = {}, {}
+        for c in integrated:
+            try:
+                res = read_json(c["result_path"], {})
+            except Err:
+                res = {}
+            results[c["id"]], bad = valid_followups(res)
+            if bad:
+                skipped[c["id"]] = bad
+
+        def fup(f):
+            have = {q["id"] for q in f["items"]}
+            for c in integrated:
+                for it in f["items"]:
+                    if it["id"] in c["followup_ids"]:
+                        it["status"], it["evidence"] = "pass", "child %s applied %s" % (c["id"], msha)
+                for q in results[c["id"]]:
+                    nid = "%s/%s" % (c["id"], q["id"])
+                    if nid not in have:
+                        f["items"].append({**q, "id": nid, "status": "pending", "origin": "child " + c["id"]})
+                        have.add(nid)
+            f["updated_at"] = now_iso()
+
+        fup_update(fup)
 
         def mark(rg):
             for c in rg["children"]:
                 if c["id"] in ids:
                     c["status"] = "applied"
         upd(mark)
-    results = {c["id"]: read_json(c["result_path"], {}) for c in integrated}
-
-    def fup(f):
-        have = {q["id"] for q in f["items"]}
-        for c in integrated:
-            for it in f["items"]:
-                if it["id"] in c["followup_ids"]:
-                    it["status"], it["evidence"] = "pass", "child %s applied %s" % (c["id"], msha)
-            for q in results[c["id"]].get("new_followups", []) or []:
-                nid = "%s/%s" % (c["id"], q.get("id"))
-                if nid not in have:
-                    f["items"].append({**q, "id": nid, "status": "pending", "origin": "child " + c["id"]})
-                    have.add(nid)
-        f["updated_at"] = now_iso()
-    fup_update(fup)
     for c in integrated:
         cleanup_child(top, c)
-    return {"applied": ids, "merge_sha": msha}
+    out = {"applied": ids, "merge_sha": msha}
+    if skipped:
+        out["skipped_followups"] = skipped
+    return out
 
 
 def kill_pid(pid):

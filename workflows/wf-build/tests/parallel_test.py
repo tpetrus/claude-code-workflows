@@ -43,6 +43,8 @@ if beh.get("newfup"):
 obs["t_end"] = time.time()
 json.dump(obs, open(os.path.join(sd, "observed.json"), "w"))
 if beh.get("result", "green"): wfb("child-result", "--status", beh.get("result", "green"), "--summary", "done")
+if beh.get("rawfups") is not None:
+    rp = os.path.join(sd, "result.json"); d = json.load(open(rp)); d["new_followups"] = beh["rawfups"]; json.dump(d, open(rp, "w"))
 sys.exit(beh.get("exit", 0))
 '''
 
@@ -532,6 +534,67 @@ def t_git_helper(cx):
     check("no forbidden permission flags in source", "dangerously-skip-permissions" not in src and "bypassPermissions" not in src)
 
 
+def t_hardening(cx):
+    """PF-F10-F17, PF-F14, PF-N6, PF-N5."""
+    good = {"id": "G", "objective": "o", "worker_class": "mechanical", "owned_paths": ["n"], "forbidden_paths": [], "acceptance": ["a"],
+            "verify": ["true"], "risk": "R0"}
+    badp = [{**good, "id": 5}, {**good, "owned_paths": []}, {**good, "verify": []}, {**good, "risk": "R2"}, {**good, "acceptance": "x"}, "str", None, 7]
+    check("F10 validator keeps good, skips bad, never raises", wp.valid_followups({"new_followups": [good] + badp}) == ([good], len(badp)) and
+          wp.valid_followups({"new_followups": "junk"}) == ([], 1) and wp.valid_followups([]) == ([], 0) and
+          len(wp.valid_followups({"new_followups": [good] * 30})[0]) == 20)
+    r = cx.repo("hard", fups=[("h1", ["h1"])])
+    cx.set_beh(h1={"files": {"h1/f.txt": "z\n"}, "rawfups": [good] + badp})
+    rc, s = cx.run(r, ["start", "--batch", str(cx.batch_file("hard.json", [("h1", ["h1"], "R1")]))])
+    check("hardening: start", rc == 0, s)
+    s = cx.settle(r)
+    check("hardening: integrated", statuses(s).get(cid("h1")) == "integrated", s)
+    rc, a = cx.run(r, ["apply"])
+    f = cx.fups(r)
+    check("F10 apply copies only valid follow-ups and reports skipped", rc == 0 and a.get("skipped_followups") == {cid("h1"): len(badp)} and
+          cid("h1") + "/G" in f and len(f) == 2 and f["h1"]["status"] == "pass", (rc, a, list(f)))
+    # F14: a corrupt registry is an error for status/wait; a missing one is not.
+    cj = cx.root(r) / "children.json"
+    good_text = cj.read_text(encoding="utf-8")
+    cj.write_text("{not json", encoding="utf-8")
+    for cmd in (["status"], ["wait", "--timeout", "1"]):
+        rc, o = cx.run(r, cmd)
+        check(f"F14 {cmd[0]} exits 1 with an error on a corrupt registry", rc == 1 and "unreadable state file" in str(o.get("error")), (rc, o))
+    cj.unlink()
+    rc, o = cx.run(r, ["status"])
+    check("F14 a missing registry behaves as before", rc == 0 and o.get("settled") is True and o.get("children") == [], (rc, o))
+    cj.write_text(good_text, encoding="utf-8")
+    check("F14 read_json: missing returns default", wp.read_json(str(cx.tmp / "nope.json"), 5) == 5)
+    # N6: whitespace-only file names are kept.
+    r2 = cx.repo("ws")
+    base = cx.git(r2, "rev-parse", "HEAD")
+    try:
+        (r2 / " ").write_text("x", encoding="utf-8")
+        ok = True
+    except OSError:
+        ok = False
+    if ok:
+        cx.git(r2, "add", "-A"); cx.git(r2, "commit", "-q", "-m", "ws")
+        ok = cx.git(r2, "diff", "--name-only", "-z", base + "..HEAD").strip("\0") == " "
+    if ok:
+        check("N6 changed_files keeps a whitespace-only name", wp.changed_files(base, cx.git(r2, "rev-parse", "HEAD"), r2) == [" "])
+    # N5: restore/commit only in the integration worktree, only the exact forms.
+    r3 = cx.repo("n5")
+    root = cx.root(r3); root.mkdir(parents=True, exist_ok=True)
+    iw = cx.tmp / "n5-iw"
+    cx.git(r3, "worktree", "add", "-q", "--detach", str(iw))
+    (root / "children.json").write_text(json.dumps({"run_id": "x", "integration_worktree": str(iw), "children": []}), encoding="utf-8")
+    code = ("import sys; sys.path.insert(0, %r)\nimport wf_parallel as wp\nout = []\n"
+            "R = ['restore', '--source=HEAD', '--staged', '--worktree', '--', '.']\n"
+            "for a, d in ((R, %r), (R, %r), (['restore', '--source=HEAD', '--', '.'], %r), (['restore', '--source=HEAD', '--staged', '--worktree', '--', 'x'], %r),\n"
+            "             (['commit', '-q', '-m', 'm'], %r), (['commit', '-q', '-m', 'm', '--amend'], %r), (['commit', '-q', '-a', '-m', 'm'], %r)):\n"
+            "    try: wp.git(a, d, check=False); out.append('ok')\n"
+            "    except wp.GitRefused: out.append('refused')\n"
+            "print(','.join(out))" % (str(SCRIPTS), str(iw), str(r3), str(iw), str(iw), str(r3), str(iw), str(iw)))
+    p = subprocess.run([PY, "-B", "-c", code], capture_output=True, encoding="utf-8", cwd=str(r3), env=cx.env())
+    check("N5 restore/commit: exact forms only, only in the integration worktree",
+          p.stdout.strip() == "ok,refused,refused,refused,refused,refused,refused", p.stdout + p.stderr)
+
+
 def t_default_argv(cx):
     r = cx.repo("argv", fups=[("ar1", ["ar1"])])
     reg = {"checks": ["chk one"], "cap": 2}
@@ -675,7 +738,7 @@ def main():
     cx = Ctx(tmp)
     t0 = time.time()
     try:
-        for fn in (t_git_helper, t_default_argv, t_disabled, t_propose_and_offload, t_cap, t_bad_children, t_pairs, t_approval,
+        for fn in (t_git_helper, t_hardening, t_default_argv, t_disabled, t_propose_and_offload, t_cap, t_bad_children, t_pairs, t_approval,
                    t_exit_without_result, t_supervisor_death, t_relaunch_safety, t_review_gate, t_recovery, t_abort):
             t1 = time.time()
             try: fn(cx)
