@@ -23,11 +23,14 @@ def run_cli(env, cwd, *args):
     return p.returncode, p.stdout, p.stderr
 
 
-def guard(env, mode, payload):
+def guard_output(env, mode, payload):
     raw = payload if isinstance(payload, str) else json.dumps(payload)
     p = subprocess.run([sys.executable, "-B", str(GUARD), mode], input=raw, env=env, capture_output=True, encoding="utf-8")
-    try: return json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"]
-    except (ValueError, KeyError, TypeError): return f"unparseable output: {p.stdout!r}"
+    try: return json.loads(p.stdout)["hookSpecificOutput"]
+    except (ValueError, KeyError, TypeError): return {"permissionDecision": f"unparseable output: {p.stdout!r}", "permissionDecisionReason": ""}
+
+
+def guard(env, mode, payload): return guard_output(env, mode, payload)["permissionDecision"]
 
 
 def write(path, value):
@@ -76,6 +79,10 @@ def guard_checks(env, run, repo):
     check("guard: planner may not write plan.json", guard(env, "plan", write_call(r / "plan.json")) == "deny")
     check("guard: planner may not write the repository", guard(env, "plan", write_call(Path(repo) / "x.txt")) == "deny")
     check("guard: planner may not write a canary", guard(env, "plan", write_call(Path(env["WF_PLAN_RUNS_ROOT"]) / "wf-plan-canary-x.txt")) == "deny")
+    out = guard_output(env, "plan", write_call(Path(env["WF_PLAN_RUNS_ROOT"]) / "wf-plan-canary-x.txt"))
+    check("guard: canary denial says it is expected", out["permissionDecision"] == "deny" and "as expected" in out["permissionDecisionReason"], str(out))
+    out = guard_output(env, "plan", write_call(Path(repo) / "wf-plan-canary-x.txt"))
+    check("guard: a canary name outside the runs root gets the normal denial", out["permissionDecision"] == "deny" and "as expected" not in out["permissionDecisionReason"], str(out))
     check("guard: planner of another session is denied", guard(env, "plan", {**write_call(r / "patch.json"), "session_id": OTHER_SESSION}) == "deny")
     check("guard: scout may write the brief", guard(env, "brief", write_call(r / "context-brief.md")) == "allow")
     check("guard: scout may not write a card", guard(env, "brief", write_call(r / "cards" / "O1.json")) == "deny")
