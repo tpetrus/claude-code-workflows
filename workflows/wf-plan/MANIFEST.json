@@ -40,7 +40,7 @@
     },
     {
       "path": "skills/wf-plan/scripts/guard_write.py",
-      "sha256": "bceaeafd3879d39bd8fb5ff1293e21737d9c5c1dcfc8db343527a92043c8e2d2"
+      "sha256": "f4b2b2e2253ceed331835f99cb53e1b80f2635f39da51c564ffca5022801ac68"
     },
     {
       "path": "skills/wf-plan/scripts/launch.ps1",

@@ -10,12 +10,13 @@ caller's (payload agent_type), never the hook's own when they differ. Unknown su
 import os, re, sys
 
 sys.dont_write_bytecode = True  # keep the installed skill folder free of __pycache__
-from plan_core import (GUARD_MODES, RUN_ID, allowed_write, bash_invocation, caller_seat, dumps, expand_home, get, js, match, parse_json, realpath_inside, rel_inside,
+from plan_core import (CANARY_FILE, GUARD_MODES, RUN_ID, allowed_write, bash_invocation, caller_seat, dumps, expand_home, get, js, match, parse_json, realpath_inside, rel_inside,
                        runs_root, session_matches)
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wf_plan.py")
 EXPORT_ASK, SESSION_DENY = "wf-plan guard: export writes into the repository; confirm with the user", "this run belongs to another session"
 ALLOW = ("allow", "wf-plan guard: allowed")
+CANARY_DENY = 'canary write blocked as expected (this denial is the write-guard self-test, not a failure)'
 
 
 def stored_key(folder):
@@ -63,6 +64,8 @@ def decide(mode, raw):
         other_session = mode == "plan" and not session_matches(session_id, stored_key(folder))
         return not other_session
     if not allowed_write(file_path, mode, cwd, exists):
+        target = os.path.abspath(os.path.join(cwd, expand_home(file_path)))
+        if mode == "plan" and rel_inside(root, target) is not None and match(CANARY_FILE, rel_inside(root, target)): return "deny", CANARY_DENY
         return "deny", SESSION_DENY if other_session else f"{mode} seat may not write {file_path}; only its own artifact inside a run folder is allowed"
     if not realpath_inside(os.path.abspath(os.path.join(cwd, expand_home(file_path))), root): return "deny", f"{file_path} resolves outside the runs folder"
     return ALLOW
