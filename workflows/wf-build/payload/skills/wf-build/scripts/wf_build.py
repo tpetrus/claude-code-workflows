@@ -80,7 +80,10 @@ def locked_update(path,fn,default):
   d=json.loads(_read(path)) if os.path.exists(path) else copy.deepcopy(default)
   r=fn(d); atomic_write_json(path,d); return r
 def prune_fup(x):
- x['items']=[q for q in x['items'] if q.get('status') in OPEN_FUP]+[q for q in x['items'] if q.get('status') not in OPEN_FUP][-20:]
+ # Keep the 20 most recently resolved, by resolved_at (items resolved before it was recorded sort oldest), not by list
+ # position: a newly resolved item sits among the older open ones and was pruned first.
+ done=sorted((q for q in x['items'] if q.get('status') not in OPEN_FUP),key=lambda q:q.get('resolved_at',''))[-20:]
+ x['items']=[q for q in x['items'] if q.get('status') in OPEN_FUP]+done
 def load():
  os.makedirs(ROOT,exist_ok=True)
  return json.loads(_read(CUR)) if os.path.exists(CUR) else {'status':'idle','task_graph':[],'artifacts':[],'approvals':[]}
@@ -151,6 +154,9 @@ def followup(z):
  elif z.cmd=='followup-result':
   f=load_fup(); t=next((q for q in f['items'] if q['id']==z.id),None)
   if not t: raise SystemExit('Unknown follow-up')
-  t['status']=z.status; t['evidence']=z.evidence; t['escalated']=bool(z.escalated); save_fup(f)
+  t['status']=z.status; t['evidence']=z.evidence; t['escalated']=bool(z.escalated)
+  if z.status not in OPEN_FUP: t['resolved_at']=datetime.datetime.now(datetime.timezone.utc).isoformat()
+  else: t.pop('resolved_at',None)
+  save_fup(f)
 
 if __name__=='__main__': main()
