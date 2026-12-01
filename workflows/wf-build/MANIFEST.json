@@ -1,6 +1,6 @@
 {
   "name": "wf-build",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "files": [
     {
       "path": "agents/wf-build-builder.md",
@@ -28,7 +28,7 @@
     },
     {
       "path": "skills/wf-build/SKILL.md",
-      "sha256": "965350b4374727a82b8261f81e19e9fe15261f153dc32ae592488c4310e985c8"
+      "sha256": "85b34aaf2e6e6a9bf3510d0fc54cdf8fd659b291dcbb771fe0882985922b6475"
     },
     {
       "path": "skills/wf-build/assets/followup-packet.json",
@@ -44,11 +44,15 @@
     },
     {
       "path": "skills/wf-build/scripts/wf_build.py",
-      "sha256": "9713a2373569499941be24d2c0cb804c8b22cdb7813ccffbf277762e2f1e9cd2"
+      "sha256": "8c0b792c379c6be5f91cecc18189042076ab72583add3b0d467a739359dde0b9"
+    },
+    {
+      "path": "skills/wf-build/scripts/wf_parallel.py",
+      "sha256": "faf2882741e232476aefdc8a26f712e867a91010f38879cd96142b97e0ee5f6a"
     },
     {
       "path": "wf-build/README.md",
-      "sha256": "46d33dceb425196ab119b5719cf472e8d5d0cdd319af77d2dd76266d82aa329d"
+      "sha256": "ad406808d28b804e31085362fc4b70d2a225fd9e889c62a4cbc44725b98b206e"
     },
     {
       "path": "wf-build/docs/WHEN-TO-USE.md",
@@ -63,12 +67,16 @@
       "sha256": "72d4e04959e36fedc1b17db00a92acdddba5c9cb9a38527b094d71f5380bb461"
     },
     {
+      "path": "wf-build/docs/parallel-children.md",
+      "sha256": "966550515ec3f7ce59d817f9baca43464af5afbe3af0a9684b700cbc2aad47eb"
+    },
+    {
       "path": "wf-build/routing.json",
-      "sha256": "5b8e3318484b886758826b79624cac8ebff20e5fc137b467cafc4367efdb2367"
+      "sha256": "7408b9ddafbf1fdf88b64cff8d15610441199e0f06f25981c8a6fb65ddb7a734"
     },
     {
       "path": "wf-build/workflow.json",
-      "sha256": "4bb15d4b042fef2d4297409304e05bbfee0c575ceb87887221ce1e55e29a6c15"
+      "sha256": "9312efd5c33ac81f9528f78026884827c779337582ddb30a18ce01eba078e2a1"
     }
   ]
 }

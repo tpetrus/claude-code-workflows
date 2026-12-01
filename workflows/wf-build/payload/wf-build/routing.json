@@ -5,6 +5,8 @@
     "max_builders": 3,
     "max_mechanicals": 4,
     "max_total_subagents": 5,
+    "children": 0,
+    "children_note": "Concurrent child wf-build runs for ejected follow-ups (docs/parallel-children.md). 0 disables offload; recommended 2 after the manual Windows check passes.",
     "reason": "Limits context duplication and subscription usage while preserving useful concurrency."
   },
   "models": {
