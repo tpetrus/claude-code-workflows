@@ -615,7 +615,7 @@ INFRA = {"terraform": TERRAFORM, "tofu": TERRAFORM, "terragrunt": TERRAFORM, "ku
 INFRA_VALUE_OPTS = {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--kube-context"}
 CLOUD = set("""aws gcloud az heroku fly flyctl vercel netlify ansible-playbook firebase wrangler doctl eksctl gsutil bq""".split())
 CLOUD_WRITE = set("""delete destroy terminate remove rm create update put deploy set unset add start stop restart reset apply run
-cp mv sync push scale patch detach attach modify rollback promote disable enable""".split())
+cp mv sync push scale patch detach attach modify rollback promote disable enable publish invoke associate disassociate tag import execute send""".split())
 CLOUD_READ = {"describe", "list", "get", "show", "ls", "help", "version", "logs", "status", "info"}
 PUBLISH = {("docker", "push"), ("podman", "push"), ("twine", "upload"), ("alembic", "upgrade"), ("alembic", "downgrade"),
            ("gem", "push"), ("nuget", "push"), ("ef", "database"), ("db", "push"), ("db", "upgrade"), ("db", "downgrade"), ("db", "reset"),
@@ -623,7 +623,7 @@ PUBLISH = {("docker", "push"), ("podman", "push"), ("twine", "upload"), ("alembi
            ("liquibase", "update"), ("compose", "push"), ("npm", "pub"), ("npm", "unpublish"), ("npm", "deprecate"), ("npm", "dist-tag")}
 # These words say the command tests, checks or installs something, whatever that thing is called.
 LOCAL_WORDS = set("test tests jest vitest mocha lint eslint prettier ruff black tsc mypy flake8 check install add get".split())
-MULTI = {"make", "gmake", "just", "task", "rake", "mvn", "mvnw", "gradle", "gradlew", "ant", "gulp"}  # several targets in one command
+MULTI = {"make", "gmake", "just", "task", "rake", "mvn", "mvnw", "gradle", "gradlew", "ant", "gulp", "sbt", "lein", "mix", "bazel", "nx"}  # several targets in one command
 RELEASERS = {"npm", "pnpm", "yarn", "bun", "make", "just", "task", "rake"}
 GIT_KNOWN = set("""add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry
 cherry-pick clean clone commit commit-tree config count-objects describe diff diff-files diff-index diff-tree fetch
@@ -880,7 +880,7 @@ class Guard:
             return unwrap(k)
         if name == "xargs":
             while k < len(rest) and rest[k].startswith("-"):
-                k += 2 if rest[k] in ("-n", "-P", "-I", "-L", "-d", "-s", "-E", "-a", "--arg-file", "--max-args", "--max-procs",
+                k += 2 if rest[k] in ("-n", "-P", "-I", "-L", "-d", "-s", "-E", "-a", "-J", "-S", "-R", "--arg-file", "--max-args", "--max-procs",
                                       "--max-lines", "--max-chars", "--delimiter") else 1
             # xargs adds words this guard cannot see, so a command that must know its arguments is denied.
             return self.argv(rest[k:] + [mk(HOLE)], cmd, False, downloaded) if rest[k:] else name
@@ -888,6 +888,8 @@ class Guard:
             raise Deny("auto mode does not run commands with raised privileges.")
         if name in ("start-process", "saps") and rest:
             body = [a for a in rest if not re.match(r"-(wait|nonew|no|pass|file|arg)[a-z]*$", a, re.I)]
+            if body and body[0].startswith("-"):
+                raise Deny("put the program first: Start-Process <program> -ArgumentList ...")
             self.source(known(" ".join(body)))
             return name
         if name == "wsl":
@@ -1319,8 +1321,10 @@ class Guard:
                         raise Deny("that would delete the repository's git data, worktrees or Claude settings.")
 
     def find(self, rest):
-        starts = []
-        for a in rest:
+        starts, skip = [], 0
+        while skip < len(rest) and re.match(r"-[HLP]$|-[DO]", rest[skip]):
+            skip += 2 if rest[skip] == "-D" else 1
+        for a in rest[skip:]:
             if a.startswith(("-", "(", "!")):
                 break
             starts.append(a)
@@ -1349,7 +1353,7 @@ class Guard:
                 s, names = folder or ".", names + [tail]
             if not self.covers_root(s):
                 self.delete_targets([mk(s)])
-            elif not names or not all(x.strip("*.?/\\") for x in names) or not any(below(p, r) for p in self.paths(s) for r in self.roots):
+            elif not names or not all(x.strip("*.?/\\") for x in names) or not all(any(below(p, r) for r in self.roots) for p in self.paths(s)):
                 raise Deny("that would delete the whole worktree or more; say which folder and names to delete.")
 
 

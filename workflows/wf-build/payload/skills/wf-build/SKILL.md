@@ -8,7 +8,7 @@ effort: medium
 
 ## Entry gate
 0. This skill runs only in a session started as the `wf-build-orchestrator` agent (`claude --workflow wf-build`, which runs `claude --agent wf-build-orchestrator`). If this session is not that agent, stop before doing anything else and tell the user to restart with `claude --workflow wf-build` and run `/wf-build <task>` there.
-   Auto mode is on only when the system prompt contains the line `wf-build auto mode is ON`; then follow Auto mode below, which overrides every instruction here to ask, wait or stop. If the arguments start with `--auto` without that line, stop and tell the user to restart with `claude --workflow wf-build --auto`. With that line, drop a leading `--auto`. Anywhere later in the arguments it is just part of the task.
+   Auto mode is on only when the system prompt contains the line `wf-build auto mode is ON`; then follow Auto mode below, which overrides every later instruction here to ask the user, wait for approval, or stop for either. If the arguments start with `--auto` without that line, stop and tell the user to restart with `claude --workflow wf-build --auto`. With that line, drop a leading `--auto`. Anywhere later in the arguments it is just part of the task.
 1. Read `~/.claude/wf-build/routing.json`.
 2. Read repo guidance and discover real verification commands.
 3. If `$ARGUMENTS` starts with `--plan "<path>"`, follow Plan intake below; the rest of the arguments is the feature title. Run `python3 ~/.claude/skills/wf-build/scripts/wf_build.py init --title "<title>"` (without the `--plan` part).
@@ -93,7 +93,7 @@ Pull requests. After the gates pass:
 Final summary: decisions, skipped work, denials, memory reruns, and pull requests in merge order (bottom first).
 
 ## Merge
-R0/R1 may auto-merge only if configuration is complete, all gates pass, no protected files or shared contracts changed, no dependency/CI/infrastructure/auth/schema change exists, and the change is reversible. R2+ always requires human approval.
+In auto mode, never merge. Otherwise R0/R1 may auto-merge only if configuration is complete, all gates pass, no protected files or shared contracts changed, no dependency/CI/infrastructure/auth/schema change exists, and the change is reversible. R2+ always requires human approval.
 
 ## Session hygiene
 One large feature per orchestrator session. After integration and final gates, drain the follow-up fast lane while caches are warm, confirm state and telemetry are written, then end the session; start the next feature in a fresh one. Ejected follow-ups of this feature are the exception: when `parallelism.children` is above 0, offload them as child runs (Parallel child runs) instead of asking for a fresh session. Durable memory lives in git, repository docs and wf-build state files, never in conversation context or session memory: re-read contracts from the repository rather than relying on compaction, and compact only mid-feature when the active DAG would otherwise be lost. Carry cross-feature decisions in repository docs (CLAUDE.md, ADRs).

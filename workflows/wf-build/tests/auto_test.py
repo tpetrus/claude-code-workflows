@@ -308,6 +308,11 @@ env --chdir={O} rm -rf sub
 xargs --arg-file l rm -rf
 cd {R}/.claude && rm settings.json
 dd if=/dev/zero of=/dev/sda
+cd {O} && find . -name '*.txt' -delete
+find -L {O} -name '*.txt' -delete
+sbt test publish
+ls | xargs -J % rm -rf %
+aws logs associate-kms-key --x y
 """
 
 BASH_ALLOW = r"""
@@ -454,6 +459,7 @@ if (( (a + b) > 3 )); then echo x; fi
 echo "$(case x in a) echo 1;; (b) echo 2;; esac)"
 x=$(case "$y" in a|b) echo 1;; *) echo 2;; esac); echo $x
 find src -type f -delete
+find -L src -name '*.txt' -delete
 gcloud compute instances list
 for f in a b; do cat "$f"; done
 env -C sub npm test
@@ -512,6 +518,8 @@ bash -c 'git push origin main'
 Start-Process git -ArgumentList 'push','origin','main'
 Start-Process -FilePath git -ArgumentList "push origin main" -Wait
 git @('push','origin','main')
+Start-Process -WorkingDirectory x -FilePath git -ArgumentList 'push origin main'
+Start-Process -WindowStyle Hidden git -ArgumentList 'push origin main'
 $a = 'push','origin','main'; git @a
 wsl git push origin main
 Get-ChildItem {O} -Recurse | Remove-Item -Force
