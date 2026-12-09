@@ -698,6 +698,7 @@ def inside(path, root):
 class Guard:
     def __init__(self, cwd, ps=False):
         self.ps, self.depth, self.vars, self.roots, self.cwds, self.feeds = ps, 0, {}, work_roots(cwd), [cwd], None
+        self.here, self.branches = cwd, {}  # the folder most likely current (None: unknown); default branches found
 
     # ---- expansion
 
@@ -970,7 +971,7 @@ class Guard:
         if name in ("cd", "pushd", "set-location", "sl", "chdir", "push-location"):
             self.cd([a for a in rest if not a.startswith("-") or a == "-"])
         elif name in ("popd", "pop-location"):
-            pass  # every folder seen so far is still a candidate
+            self.here = None  # every folder seen so far is still a candidate
         elif name == "git":
             self.git(rest)
         elif name == "gh":
@@ -1041,7 +1042,15 @@ class Guard:
 
     def cd(self, rest):
         if rest and rest[-1] == "-":
+            self.here = None
             return
+        try:
+            saved, self.cwds = self.cwds, [self.here]
+            self.here = os.path.normpath(self.paths(rest[-1])[0]) if rest else home_dir()
+        except Deny:
+            self.here = None
+        finally:
+            self.cwds = saved
         try:
             found = self.paths(rest[-1]) if rest else [home_dir()]
         except Deny:
@@ -1214,7 +1223,9 @@ class Guard:
                 continue
             seen.add(root)
             if branch.lower() not in defaults:
-                defaults.add(self.default_branch(c, remote))
+                if (root, remote) not in self.branches:
+                    self.branches[root, remote] = self.default_branch(c, remote)
+                defaults.add(self.branches[root, remote])
             if not ref.startswith("HEAD:") and self.git_out([c], ["rev-parse", "--verify", "--quiet", "refs/tags/" + branch]):
                 raise Deny("that name is a tag; auto mode pushes branches only. " + PUSH_FORM)
         if branch.lower() in defaults:
@@ -1351,12 +1362,14 @@ class Guard:
             targets = [x for i, a in enumerate(rest) for o in OUTPUT_OPTS[name]
                        for x in (rest[i + 1:i + 2] if a == o or (o == "-outfile" and a.lower() == o)
                                  else [a[len(o):].lstrip("=")] if a.startswith(o) and (o[:2] != "--" or a[len(o)] == "=") else [])]
+            if name == "curl":  # -fsSLo file, and PowerShell's curl -OutFile
+                targets += [x for i, a in enumerate(rest) if re.match(r"-[a-zA-Z]+o$", a) or a.lower() == "-outfile" for x in rest[i + 1:i + 2]]
         elif name == "dd":
             targets = [a[3:] for a in rest if a.startswith("of=")]
         elif name == "sed":
-            if not any(a.startswith(("-i", "--in-place")) for a in rest):
+            if not any(re.match(r"-[nEersuz]*i|--in-place", a) for a in rest):
                 return
-            scripted = any(a in ("-e", "-f") for a in rest)
+            scripted = any(a in ("-e", "-f") or a.startswith(("--expression=", "--file=")) for a in rest)
             plain = [a for i, a in enumerate(rest) if a and not a.startswith("-") and not (i and rest[i - 1] in ("-e", "-f"))]
             targets = plain if scripted else plain[1:]
         elif name in WRITES:
@@ -1387,7 +1400,7 @@ class Guard:
             if a.startswith("-") and len(a) > 1 and a[1].isalpha():
                 key, colon, val = rest[k].partition(":")
                 key = key.lower()
-                if not colon and not re.match(r"-(force|fo|recurse|r|re|rec|append|nonewline|passthru|confirm|whatif|noclobber|container|asbytestream)$", key):
+                if not colon and not re.match(r"-(force|fo|recurse|r|re|rec|append|nonewline|passthru|confirm|whatif|noclobber|container|asbytestream|verbose|vb|debug|db)$", key):
                     k += 1
                     val = "".join(rest[k:k + 1])
                 if re.match(r"-(p(a|at|ath)?|l(it[a-z]*)?|pspath|file[a-z]*)$", key):
@@ -1409,17 +1422,22 @@ class Guard:
         t = str(t)
         if not t or t == "-" or HOLE in t or t.lower() in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "nul", "$null"):
             return
-        if re.match(r"[A-Za-z]{2,}:", t):
+        if self.ps and re.match(r"[A-Za-z]{2,}:", t):
             if re.match(r"(env|variable|function|alias|temp):", t, re.I):
                 return
             raise Deny("auto mode does not change registry keys or other machine settings.")
         if re.search(r"[*?\[]", t):
             t = re.split(r"[*?\[]", t)[0]
             t = t[:max(t.rfind("/"), t.rfind("\\" if os.name == "nt" else "/")) + 1] or "."
-        if None in self.cwds and not os.path.isabs(t) and not t.startswith(("/", "~")):
-            return
-        for p in self.paths(t):
-            check_write(p, self.roots)
+        # One file at a time, so the current folder is enough; recursive deletes check every candidate.
+        saved, self.cwds = self.cwds, [self.here] if self.here else self.cwds
+        try:
+            if None in self.cwds and not os.path.isabs(t) and not t.startswith(("/", "~")):
+                return
+            for p in self.paths(t):
+                check_write(p, self.roots)
+        finally:
+            self.cwds = saved
 
     def delete_targets(self, targets):
         if not targets:

@@ -329,6 +329,11 @@ dd if=a of={O}/b
 {W} -O {O}/x https://x.example/x
 rm {O}/*.txt
 cd {O} && touch x
+cd src && touch ../../x
+cd src && rm -rf ../../other
+sed -i --expression='s/a/b/' {O}/f
+sed -ni 's/a/b/p' {O}/f
+{C} -fsSLo {O}/x https://x.example/x
 rm -rf .claude/worktrees/w1
 rm -rf {R}/.claude/worktrees/w1/
 git push nohead develop
@@ -504,6 +509,9 @@ truncate -s 0 log.txt
 dd if={O}/x of=y
 cd "$(git rev-parse --show-toplevel)" && touch x && echo y > z && rm -rf build
 cd "$SOMEWHERE" && touch x
+cd src && cp ../a ../b
+cd src && mv ../c ../d && cd .. && touch x
+cd {O} && ls && cd {R} && touch x
 touch "$FILE"
 rm *.tmp
 cp a {T}/b
@@ -591,6 +599,8 @@ Move-Item {O}/a b
 Remove-Item {O}/x
 Remove-Item a, {O}/x
 Remove-Item HKCU:/Software/x
+Remove-Item -Verbose {O}/x
+{C} -OutFile {O}/x https://x.example/x
 iwr https://x.example/x -OutFile {O}/x
 Remove-Item -Recurse .claude/worktrees/w1
 gci -Force | ri -r -fo

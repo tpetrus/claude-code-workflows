@@ -24,7 +24,7 @@
     },
     {
       "path": "hooks/wf-build-auto.py",
-      "sha256": "28b25de4d472c1fb7c8085c8c7828753d55f8a17684b5e15c135b21cac4a10ac"
+      "sha256": "1b9ec8fafffbed34e1106c534ce95f2b3ff2105f46cd64e49d629e7c9d3d8d5a"
     },
     {
       "path": "hooks/wf-build-policy.py",
