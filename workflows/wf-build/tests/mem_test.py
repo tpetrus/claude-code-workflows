@@ -24,6 +24,7 @@ def main():
         sys.path.insert(0, str(SCRIPTS))
         import wf_mem
         counters, cur = Path(wf_mem.COUNTERS), Path(wf_mem.wf_build.CUR)
+        wf_auto_path = Path(wf_mem.wf_auto.PATH)
         check("counters in state dir", counters.parent == state)
 
         # fake world
@@ -153,6 +154,9 @@ def main():
             code, o = classify(arg)
             check(f"classify {arg}", code == 0 and o == {"exit": n, "oom": oom}, str((code, o)))
 
+        kinds = {k for q in json.loads(wf_auto_path.read_text())["runs"] for k in q["memory"]}
+        check("reruns, waits and limits are counted", kinds == {"reruns", "waits", "limits"}, str(kinds))
+
         # real subprocess (real memory, real argparse incl. negative exit)
         env = {k: v for k, v in os.environ.items()}
         env.update(WF_BUILD_STATE_DIR=str(tmp / "sub-state"), WF_BUILD_CONFIG=str(tmp / "sub.json"))
@@ -163,6 +167,9 @@ def main():
         except ValueError: o = None
         check("subprocess wait", r.returncode == 0 and isinstance(o, dict) and o["ok"] is True and o["attempt"] == 1
               and (o["free_mb"] is None or isinstance(o["free_mb"], int)), f"{r.returncode} {r.stdout} {r.stderr}")
+        r = subprocess.run([sys.executable, "-B", str(SCRIPTS / "wf_auto.py"), "report"], env=env, capture_output=True, text=True, timeout=60)
+        check("a rerun is counted", r.returncode == 0 and json.loads(r.stdout) == {"run": "none", "denials": {}, "memory": {"reruns": 1}},
+              f"{r.returncode} {r.stdout} {r.stderr}")
         r = subprocess.run([sys.executable, "-B", str(SCRIPTS / "wf_mem.py"), "classify", "--exit", "-9"],
                            env=env, capture_output=True, text=True, timeout=60)
         check("subprocess classify -9", r.returncode == 0 and json.loads(r.stdout) == {"exit": -9, "oom": True},

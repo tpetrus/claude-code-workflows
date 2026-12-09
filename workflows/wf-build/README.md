@@ -202,7 +202,7 @@ It ships with `children: 0`, which keeps today's behavior exactly. Recommended v
 | Repo path | Installed to `~/.claude/` | Purpose |
 |---|---|---|
 | `payload/agents/wf-build-*.md` | `agents/` | The orchestrator and its four helper agents |
-| `payload/skills/wf-build/` | `skills/wf-build/` | `/wf-build` skill, `assets/` templates, `scripts/wf_build.py` (state CLI: `init`, `add-task`, `ready`, `result`, `approve`, `status`, `followup-*`, `child-result`) , `scripts/wf_parallel.py` (child runs) and `scripts/wf_mem.py` (low-RAM waits) |
+| `payload/skills/wf-build/` | `skills/wf-build/` | `/wf-build` skill, `assets/` templates, `scripts/wf_build.py` (state CLI: `init`, `add-task`, `ready`, `result`, `approve`, `status`, `followup-*`, `child-result`) , `scripts/wf_parallel.py` (child runs), `scripts/wf_mem.py` (low-RAM waits) and `scripts/wf_auto.py` (auto mode counts) |
 | `payload/hooks/wf-build-policy.py` | `hooks/` | Safety and audit hook |
 | `payload/hooks/wf-build-auto.py` | `hooks/` | Auto mode guard: denies harmful actions, answers prompts |
 | `payload/wf-build/auto-settings.json` | `wf-build/` | Settings loaded only by `--auto` sessions |

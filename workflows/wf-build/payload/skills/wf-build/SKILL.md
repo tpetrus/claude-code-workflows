@@ -90,7 +90,7 @@ Pull requests. After the gates pass:
 4. To update a stack, commit on the lowest branch that needs it, then merge each branch forward into the one above and push. Never rebase or amend a pushed branch. When the user squash-merges a lower pull request, merge the default branch forward into the next one.
 5. Without a remote or a working `gh auth status`, leave the branches ready and report the missing step.
 
-Final summary: decisions, skipped work, denials, memory reruns, and pull requests in merge order (bottom first).
+Final summary: decisions, skipped work, denials and memory reruns (counts from `python3 ~/.claude/skills/wf-build/scripts/wf_auto.py report`), and pull requests in merge order (bottom first).
 
 ## Merge
 In auto mode, never merge. Otherwise R0/R1 may auto-merge only if configuration is complete, all gates pass, no protected files or shared contracts changed, no dependency/CI/infrastructure/auth/schema change exists, and the change is reversible. R2+ always requires human approval.
