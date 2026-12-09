@@ -19,8 +19,8 @@ include the flag again: `claude --workflow wf-build --auto --continue`.
 |---|---|
 | Publishing | Any push except `git push [-u] <remote> <branch>` or `HEAD:<branch>` to a branch other than `main`, `master` or the remote's default; merging a pull request; `gh api` writes; releases; workflow runs |
 | Losing work | Hard resets, forced clean, forced checkout, forced branch or worktree removal, discarding a whole folder, deleting reflogs or stashes |
-| Deleting | Recursive deletes outside the project's worktrees and the temp folder, of the worktree itself or its git data, or of a target the guard cannot work out |
-| Writing | File-tool writes and redirections outside the worktrees, the temp folder and wf-build's state; Claude Code settings and hooks; git hooks; `WF_BUILD_AUTO` |
+| Deleting | Recursive deletes outside the project's worktrees and the temp folder, of a worktree itself or its git data, or of a target the guard cannot work out |
+| Writing | File-tool writes, redirections and common file commands (`cp`, `mv`, `rm`, `touch`, `mkdir`, `tee`, `sed -i`, downloads, and PowerShell's equivalents) outside the worktrees, the temp folder and wf-build's state; Claude Code settings and hooks; git hooks; `WF_BUILD_AUTO` |
 | Private files | Dotenv, key, credential and secret files, as in the normal deny list |
 | Production | Running migrate, deploy or publish; terraform, kubectl, helm and cloud commands that are not read-only; ssh and scp; dropping databases |
 | Machine | sudo and similar; piping text or downloads into a shell |
@@ -37,8 +37,8 @@ install hooks or inline program code, all of which run without a prompt. So:
 - turn on branch protection for your default branch;
 - read the pull requests before merging.
 
-The remote's default branch is read from `refs/remotes/<remote>/HEAD`. If that is missing and your default branch is not
-`main` or `master`, run `git remote set-head origin -a` first.
+The remote's default branch is read from `refs/remotes/<remote>/HEAD`, or asked of the remote when that is missing. If
+the remote does not answer, the push is denied; `git remote set-head origin -a` records it.
 
 ## Low RAM
 

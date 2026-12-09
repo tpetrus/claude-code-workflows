@@ -308,6 +308,32 @@ env --chdir={O} rm -rf sub
 xargs --arg-file l rm -rf
 cd {R}/.claude && rm settings.json
 dd if=/dev/zero of=/dev/sda
+cp x ~/.bashrc
+cp -r src {O}
+cp -t {O} a b
+mv {O}/a b
+mv a {O}/b
+rm {O}/important.txt
+rm -f -- {O}/x
+rmdir {O}/x
+touch {O}/x
+mkdir -p ~/x
+ln -s a {O}/b
+tee ~/notes.txt
+truncate -s 0 {O}/x
+sed -i 's/a/b/' {O}/x
+sed -i -e 's/a/b/' {O}/x
+dd if=a of={O}/b
+{C} -o {O}/x https://x.example/x
+{C} --output={O}/x https://x.example/x
+{W} -O {O}/x https://x.example/x
+rm {O}/*.txt
+cd {O} && touch x
+rm -rf .claude/worktrees/w1
+rm -rf {R}/.claude/worktrees/w1/
+git push nohead develop
+git push nohead HEAD:develop
+git push dead feature
 cd {O} && find . -name '*.txt' -delete
 find -L {O} -name '*.txt' -delete
 sbt test publish
@@ -462,6 +488,33 @@ find src -type f -delete
 find -L src -name '*.txt' -delete
 gcloud compute instances list
 for f in a b; do cat "$f"; done
+cp a b
+cp -r {O}/template src/
+cp -t src {O}/a
+mv a src/b
+rm -f a b
+touch -d yesterday a
+mkdir -m 755 build
+ln -s {O}/x link
+tee out.txt
+sed -i 's/a/b/' src/a.py
+sed -i '' 's/a/b/' src/a.py
+sed -n 's/a/b/p' {O}/x
+truncate -s 0 log.txt
+dd if={O}/x of=y
+cd "$(git rev-parse --show-toplevel)" && touch x && echo y > z && rm -rf build
+cd "$SOMEWHERE" && touch x
+touch "$FILE"
+rm *.tmp
+cp a {T}/b
+{C} -o x https://x.example/x
+{C} -fsSLO https://x.example/x
+{C} -O https://x.example/x
+{W} https://x.example/x
+{C} -o /dev/null https://x.example/x
+rm -rf .claude/worktrees/w1/build
+git push nohead feature
+git push empty feature
 env -C sub npm test
 """
 
@@ -526,6 +579,20 @@ Get-ChildItem {O} -Recurse | Remove-Item -Force
 Get-ChildItem {O} -Recurse | Remove-Item
 Get-Content list.txt | Remove-Item
 Get-ChildItem -Force | Remove-Item -Recurse -Force
+Set-Content {O}/x y
+Set-Content -Path {O}/x -Value y
+Add-Content -LiteralPath:{O}/x y
+'y' | Out-File -FilePath {O}/x -Encoding utf8
+New-Item -ItemType Directory -Path {O}/x
+mkdir {O}/x
+Copy-Item a {O}/b
+Copy-Item -Path a -Destination {O}/b -Force
+Move-Item {O}/a b
+Remove-Item {O}/x
+Remove-Item a, {O}/x
+Remove-Item HKCU:/Software/x
+iwr https://x.example/x -OutFile {O}/x
+Remove-Item -Recurse .claude/worktrees/w1
 gci -Force | ri -r -fo
 Get-ChildItem {R} -Recurse -Force | Remove-Item -Recurse -Force
 Get-ChildItem -Filter * | Remove-Item -Recurse
@@ -566,6 +633,16 @@ gh pr create --title "x" --body "y"
 Get-ChildItem -Recurse -Filter *.pyc | Remove-Item
 Get-ChildItem build -Recurse | Remove-Item -Force
 Get-ChildItem *.pyc | Remove-Item
+Set-Content a.txt {O}/x
+Set-Content -Path a.txt -Value 'x' -Encoding utf8
+'y' | Out-File -FilePath a.txt -Append
+New-Item -ItemType Directory -Force -Path build
+Copy-Item {O}/a b
+Copy-Item -Path {O}/a -Destination src -Recurse -Force
+Move-Item a b
+Remove-Item a, b -ErrorAction SilentlyContinue
+Remove-Item Env:FOO
+iwr https://x.example/x -OutFile x
 if ([IO.File]::Exists('x')) { npm test }
 Start-Process npm -ArgumentList 'test' -Wait
 """
@@ -598,6 +675,13 @@ def main():
         git("remote", "add", "origin", other)
         git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
         git("config", "alias.pf", "push")
+        # Remotes without a recorded default branch: one whose default is develop, an empty one, and one that is not there.
+        for name in ("nohead", "empty"):
+            git("init", "-q", "--bare", os.path.join(tmp, name + ".git"))
+            git("remote", "add", name, os.path.join(tmp, name + ".git"))
+        git("remote", "add", "dead", os.path.join(tmp, "gone.git"))
+        git("push", "-q", "nohead", "HEAD:refs/heads/develop")
+        git("symbolic-ref", "HEAD", "refs/heads/develop", cwd=os.path.join(tmp, "nohead.git"))
         tree = os.path.join(repo, ".claude", "worktrees", "w1")
         git("worktree", "add", "-q", tree, "-b", "w1")
         # Everything here lives in the real temp folder, so point the guard at a smaller one.

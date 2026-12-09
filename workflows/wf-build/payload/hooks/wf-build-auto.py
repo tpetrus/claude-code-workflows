@@ -519,6 +519,18 @@ def work_roots(cwd):
     return [proj_root]
 
 
+def worktrees(root):
+    """Folders of the repository's linked worktrees."""
+    base, found = os.path.join(common_dir(root), "worktrees"), []
+    for name in os.listdir(base) if os.path.isdir(base) else []:
+        try:
+            with open(os.path.join(base, name, "gitdir"), encoding="utf-8", errors="replace") as f:
+                found.append(os.path.dirname(os.path.join(base, name, f.read().strip())))
+        except OSError:
+            pass
+    return found
+
+
 def temp_roots():
     roots = {tempfile.gettempdir()}
     if os.name != "nt":
@@ -625,6 +637,15 @@ PUBLISH = {("docker", "push"), ("podman", "push"), ("twine", "upload"), ("alembi
 LOCAL_WORDS = set("test tests jest vitest mocha lint eslint prettier ruff black tsc mypy flake8 check install add get".split())
 MULTI = {"make", "gmake", "just", "task", "rake", "mvn", "mvnw", "gradle", "gradlew", "ant", "gulp", "sbt", "lein", "mix", "bazel", "nx"}  # several targets in one command
 RELEASERS = {"npm", "pnpm", "yarn", "bun", "make", "just", "task", "rake"}
+# Which words of a command name files it writes: all of them, the last one, or both ends of a move; then options with a value.
+WRITES = {**{n: ("all", ()) for n in ("rm", "rmdir", "unlink", "tee", "del", "erase", "rd")}, "touch": ("all", ("-d", "-t", "-r")),
+          "mkdir": ("all", ("-m",)), "truncate": ("all", ("-s", "-r")), "cp": ("last", ("-S",)), "copy": ("last", ()),
+          "ln": ("last", ("-S",)), "install": ("last", ("-m", "-o", "-g", "-S")), "mv": ("both", ("-S",)), "move": ("both", ())}
+PS_WRITES = {**{n: "path" for n in """set-content sc add-content ac out-file clear-content clc tee-object new-item ni""".split()},
+             **{n: "all" for n in "remove-item ri rm rmdir del erase rd md mkdir".split()},
+             **{n: "dest" for n in "copy-item cp copy cpi".split()}, **{n: "both" for n in "move-item mv move mi rename-item ren rni".split()}}
+OUTPUT_OPTS = {"curl": ("-o", "--output", "--output-dir"), "wget": ("-O", "-P", "--output-document", "--directory-prefix"),
+               "iwr": ("-outfile",), "irm": ("-outfile",), "invoke-webrequest": ("-outfile",), "invoke-restmethod": ("-outfile",)}
 GIT_KNOWN = set("""add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry
 cherry-pick clean clone commit commit-tree config count-objects describe diff diff-files diff-index diff-tree fetch
 for-each-ref format-patch fsck gc grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base
@@ -700,8 +721,12 @@ class Guard:
             elif kind == "hole":
                 # $(mktemp -d) is always a new path in the temp folder
                 one = val[0][0][0] if not self.ps and len(val) == 1 and len(val[0]) == 1 and len(val[0][0]) == 1 else None
-                made = one is not None and one.sub is None and [plain_text(x) for x in one.words] in (["mktemp"], ["mktemp", "-d"])
-                val = tempfile.gettempdir().replace("\\", "/") + "/wf-mktemp" if made else HOLE
+                said = [plain_text(x) for x in one.words] if one is not None and one.sub is None else []
+                val = HOLE
+                if said in (["mktemp"], ["mktemp", "-d"]):
+                    val = tempfile.gettempdir().replace("\\", "/") + "/wf-mktemp"
+                elif said == ["git", "rev-parse", "--show-toplevel"] and len(self.cwds) == 1:
+                    val = (git_root(self.cwds[0]) or HOLE).replace("\\", "/")
             elif not quoted:
                 glob = glob or re.search(r"[*?\[]", val) is not None
                 if not self.ps and re.search(r"\{[^}]*(,|\.\.)", val):
@@ -962,6 +987,7 @@ class Guard:
         if name == "find":
             self.find(rest)
         self.deletes(name, rest)
+        self.writes(name, rest)
         return name
 
     def shell(self, name, rest, cmd, piped, downloaded):
@@ -1138,6 +1164,24 @@ class Guard:
         except Deny:
             return False
 
+    def default_branch(self, cwd, remote):
+        """The remote's default branch, from the local record or else from the remote itself."""
+        head = self.git_out([cwd], ["symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD"])
+        if head.startswith(remote + "/"):
+            return head[len(remote) + 1:].lower()
+        if not self.git_out([cwd], ["remote", "get-url", remote]):
+            return ""  # no such remote here, so nothing can be pushed to it
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")}
+        try:
+            p = subprocess.run(["git", "-C", cwd, "ls-remote", "--symref", remote, "HEAD"], stdin=subprocess.DEVNULL, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, encoding="utf-8", errors="replace")
+        except subprocess.TimeoutExpired:
+            p = None
+        if p is None or p.returncode:
+            raise Deny(f"the default branch of {remote} could not be found; run git remote set-head {remote} -a, then push again.")
+        m = re.search(r"^ref: refs/heads/(\S+)\s+HEAD$", p.stdout, re.M)
+        return m.group(1).lower() if m else ""  # an empty remote has none yet
+
     @staticmethod
     def git_out(where, args):
         cwd = next((c for c in reversed(where) if c and os.path.isdir(c)), None)
@@ -1163,11 +1207,14 @@ class Guard:
             branch = branch[len("refs/heads/"):]
         if not re.match(r"\w[\w./-]*$", branch) or ".." in branch or branch.lower() == "head" or re.match(r"(refs|heads|tags)/", branch):
             raise bad
-        defaults = {"main", "master"}
+        defaults, seen = {"main", "master"}, set()
         for c in where:
-            head = self.git_out([c], ["symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD"])
-            if head.startswith(remote + "/"):
-                defaults.add(head[len(remote) + 1:].lower())
+            root = git_root(c) if c and os.path.isdir(c) else None
+            if root is None or root in seen:
+                continue
+            seen.add(root)
+            if branch.lower() not in defaults:
+                defaults.add(self.default_branch(c, remote))
             if not ref.startswith("HEAD:") and self.git_out([c], ["rev-parse", "--verify", "--quiet", "refs/tags/" + branch]):
                 raise Deny("that name is a tag; auto mode pushes branches only. " + PUSH_FORM)
         if branch.lower() in defaults:
@@ -1294,6 +1341,86 @@ class Guard:
         elif name == "rsync" and any(a.startswith(("--del", "--remove-source")) for a in rest):
             self.delete_targets([a for a in rest if not a.startswith("-")][-1:])
 
+    # ---- writes by commands
+
+    def writes(self, name, rest):
+        """Files a command creates, changes or removes must be in the worktrees or the temp folder."""
+        if self.ps and name in PS_WRITES:
+            targets = self.ps_targets(PS_WRITES[name], rest)
+        elif name in OUTPUT_OPTS:
+            targets = [x for i, a in enumerate(rest) for o in OUTPUT_OPTS[name]
+                       for x in (rest[i + 1:i + 2] if a == o or (o == "-outfile" and a.lower() == o)
+                                 else [a[len(o):].lstrip("=")] if a.startswith(o) and (o[:2] != "--" or a[len(o)] == "=") else [])]
+        elif name == "dd":
+            targets = [a[3:] for a in rest if a.startswith("of=")]
+        elif name == "sed":
+            if not any(a.startswith(("-i", "--in-place")) for a in rest):
+                return
+            scripted = any(a in ("-e", "-f") for a in rest)
+            plain = [a for i, a in enumerate(rest) if a and not a.startswith("-") and not (i and rest[i - 1] in ("-e", "-f"))]
+            targets = plain if scripted else plain[1:]
+        elif name in WRITES:
+            kind, takes = WRITES[name]
+            plain, into, k = [], [], 0
+            end = rest.index("--") if "--" in rest else len(rest)
+            while k < len(rest):
+                a = rest[k]
+                if k < end and kind in ("last", "both") and (a == "-t" or a.startswith("--target-directory")):
+                    into.append(a.split("=", 1)[1] if "=" in a else "".join(rest[k + 1:k + 2]))
+                    k += 0 if "=" in a else 1
+                elif k < end and a in takes:
+                    k += 1
+                elif k > end or not (a.startswith("-") or re.match(r"//?[a-z]$", a, re.I)):
+                    plain.append(a)
+                k += 1
+            # cp, ln: the last word is written. mv: the sources go away too.
+            targets = into + (plain if kind in ("all", "both") else [] if into else plain[1:][-1:])
+        else:
+            return
+        for t in targets:
+            self.write_target(t)
+
+    def ps_targets(self, kind, rest):
+        named, plain, k = {}, [], 0
+        while k < len(rest):
+            a = rest[k].lower()
+            if a.startswith("-") and len(a) > 1 and a[1].isalpha():
+                key, colon, val = rest[k].partition(":")
+                key = key.lower()
+                if not colon and not re.match(r"-(force|fo|recurse|r|re|rec|append|nonewline|passthru|confirm|whatif|noclobber|container|asbytestream)$", key):
+                    k += 1
+                    val = "".join(rest[k:k + 1])
+                if re.match(r"-(p(a|at|ath)?|l(it[a-z]*)?|pspath|file[a-z]*)$", key):
+                    named["path"] = named.get("path", []) + [val]
+                elif re.match(r"-(d|de|des[a-z]*|newname)$", key):
+                    named["dest"] = [val]
+            else:
+                plain.append(rest[k])
+            k += 1
+        if kind == "all":
+            return named.get("path", []) + plain
+        if kind == "path":
+            return named.get("path") or plain[:1]
+        src = named.get("path") or plain[:1]
+        dest = named.get("dest") or (plain[-1:] if len(plain) > (0 if "path" in named else 1) else [])
+        return dest + (src if kind == "both" else [])
+
+    def write_target(self, t):
+        t = str(t)
+        if not t or t == "-" or HOLE in t or t.lower() in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "nul", "$null"):
+            return
+        if re.match(r"[A-Za-z]{2,}:", t):
+            if re.match(r"(env|variable|function|alias|temp):", t, re.I):
+                return
+            raise Deny("auto mode does not change registry keys or other machine settings.")
+        if re.search(r"[*?\[]", t):
+            t = re.split(r"[*?\[]", t)[0]
+            t = t[:max(t.rfind("/"), t.rfind("\\" if os.name == "nt" else "/")) + 1] or "."
+        if None in self.cwds and not os.path.isabs(t) and not t.startswith(("/", "~")):
+            return
+        for p in self.paths(t):
+            check_write(p, self.roots)
+
     def delete_targets(self, targets):
         if not targets:
             raise Deny("name the folder to delete; a recursive delete of an unknown target is not run in auto mode.")
@@ -1316,6 +1443,8 @@ class Guard:
                 if not any(inside(q, r) for r in self.roots + temp_roots()) or any(below(r, q) for r in self.roots):
                     raise Deny("recursive deletes are limited to paths inside the worktree or a folder in the temp folder.")
                 for r in self.roots:
+                    if any(os.path.isdir(t) and below(t, q) for t in worktrees(r)):
+                        raise Deny("that would delete a git worktree and any work in it; use git worktree remove <path>.")
                     rel = os.path.relpath(os.path.normcase(q), norm(r)).replace("\\", "/") if inside(q, r) else ""
                     if rel.split("/")[0] == ".git" or rel in (".claude", ".claude/worktrees", ".claude/hooks"):
                         raise Deny("that would delete the repository's git data, worktrees or Claude settings.")
