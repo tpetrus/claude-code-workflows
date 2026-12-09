@@ -879,11 +879,25 @@ def main():
         code, outs, took = slow("pre", "g.screen = lambda e: None")
         check("an allowed call ends at once", code == 0 and outs == [] and took < 12, (outs, took))
 
+        code, outs, took = slow("pre", "g.screen = lambda e: time.sleep(15)\ng.count = lambda e, kind: sys.stderr.write(kind)\n"
+                                "def broken(reason): raise OSError\ng.pre_output = broken")
+        check("a deadline that cannot answer fails, which blocks", code == 1 and outs == [] and took < 12, (code, outs, took))
+        os.environ["WF_BUILD_STATE_DIR"] = os.path.join(tmp, "late")
+        slow("pre", "g.screen = lambda e: time.sleep(15)")
+        del os.environ["WF_BUILD_STATE_DIR"]
+        late = json.loads(Path(tmp, "late", "auto-telemetry.json").read_text())["runs"]
+        check("a deadline denial is counted", [r["denials"] for r in late] == [{"timeout": 1}], late)
+
         # The worktree's root is taken from git itself.
         top = 'rm -rf "$(git rev-parse --show-toplevel)/build"'
         check("toplevel", ev("Bash", command=top) is None)
         check("toplevel outside a repository", ev("Bash", scratch, command=top))
         check("toplevel with GIT_DIR set by the command", ev("Bash", command="GIT_DIR=x; " + top))
+        spaced = os.path.join(repo, "my proj")
+        os.makedirs(spaced)
+        git("init", "-q", cwd=spaced)
+        check("quoted toplevel with a space", ev("Bash", spaced, command=top) is None)
+        check("unquoted toplevel with a space", ev("Bash", spaced, command=top.replace('"', "")))
         os.environ["GIT_DIR"] = os.path.join(tmp, "gone")
         check("toplevel with GIT_DIR set", ev("Bash", command=top))
         del os.environ["GIT_DIR"]

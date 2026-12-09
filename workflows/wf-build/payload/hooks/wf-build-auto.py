@@ -729,6 +729,8 @@ class Guard:
                 elif said == ["git", "rev-parse", "--show-toplevel"] and len(self.cwds) == 1 and not any(v.startswith("GIT_") for v in self.vars):
                     # Ask git, so that where the command would get nothing (an error, GIT_DIR), neither does the guard.
                     val = self.git_out(self.cwds, said[1:]) or HOLE
+                if not quoted and re.search(r"[\s*?\[]", val):
+                    val = HOLE  # the shell would split it
             elif not quoted:
                 glob = glob or re.search(r"[*?\[]", val) is not None
                 if not self.ps and re.search(r"\{[^}]*(,|\.\.)", val):
@@ -1580,23 +1582,35 @@ DEADLINE = 20  # seconds; below the hook's timeout in auto-settings.json, so a s
 
 
 def main(phase):
-    lock, answered = threading.Lock(), []
+    lock, answered, event = threading.Lock(), [], {}
 
     def answer(out):
-        """Print the hook's one answer (None: no objection)."""
-        with lock:
-            if not answered:
-                answered.append(True)
-                if out is not None:
-                    print(json.dumps(out), flush=True)
+        """Print the hook's one answer (None: no objection). True if this call was the one that answered."""
+        if not lock.acquire(timeout=2):
+            raise OSError("the answer could not be written")
+        try:
+            if answered:
+                return False
+            answered.append(True)
+            if out is not None:
+                print(json.dumps(out), flush=True)
+            return True
+        finally:
+            lock.release()
 
     def give_up():
+        code = 1  # with onFailure block, a hook that cannot answer denies
         try:
             reason = "wf-build auto mode: checking this took too long, so the call is denied. Run one command at a time; before a push, " \
                      "run git remote set-head <remote> -a."
-            answer(permission_output({}, reason) if phase == "permission" else pre_output(reason))
+            late = answer(permission_output({}, reason) if phase == "permission" else pre_output(reason))
+            code = 0
+            if late:
+                counter = threading.Thread(target=count, args=(event, "timeout"), daemon=True)
+                counter.start()
+                counter.join(3)
         finally:
-            os._exit(0)  # a helper process of git may still hold a pipe that the main thread waits on
+            os._exit(code)  # a helper process of git may still hold a pipe that the main thread waits on
 
     timer = threading.Timer(DEADLINE, give_up)
     timer.daemon = True
