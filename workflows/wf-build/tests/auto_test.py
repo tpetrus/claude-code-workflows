@@ -762,7 +762,8 @@ def main():
 
         # Prompts are answered, never shown, and never interrupt the session.
         def answer(tool, **inp):
-            return guard.permission_output({"tool_name": tool, "tool_input": inp, "cwd": repo})["hookSpecificOutput"]["decision"]
+            event = {"tool_name": tool, "tool_input": inp, "cwd": repo}
+            return guard.permission_output(event, guard.evaluate(event))["hookSpecificOutput"]["decision"]
 
         check("prompt allowed", answer("Bash", command="git push -u origin feature") == {"behavior": "allow"})
         d = answer("Bash", command="git push origin main")
@@ -808,6 +809,52 @@ def main():
         Path(lone).write_bytes(POLICY.read_bytes())
         code, out = hook(lone, "pre", bash("git status"), "1")
         check("policy denies when the guard is missing", code == 0 and denied(out), out)
+
+        # Denials are counted once each, by kind, with nothing else stored.
+        state = os.path.join(tmp, "state")
+        os.makedirs(state)
+        os.environ["WF_BUILD_STATE_DIR"] = state
+        Path(state, "current-task.json").write_text('{"task_id": "run-1"}')
+        counts = os.path.join(state, "auto-telemetry.json")
+
+        def report():
+            p = subprocess.run([sys.executable, "-B", str(PAYLOAD / "skills" / "wf-build" / "scripts" / "wf_auto.py"), "report"],
+                               capture_output=True, encoding="utf-8", cwd=repo)
+            return json.loads(p.stdout)
+
+        check("report before anything is counted", report() == {"run": "run-1", "denials": {}, "memory": {}})
+        hook(HOOK, "pre", bash("git status"), "1")
+        check("allowed calls are not counted", not os.path.exists(counts))
+        for cmd in ("git push origin main", "git push origin main", "git reset --" + "hard", f"rm -rf {fwd['O']}", "touch ~/x", "cat .env",
+                    "npm publish", "gh pr merge 1", "echo 'unclosed", "$x y"):
+            hook(HOOK, "pre", bash(cmd), "1")
+        hook(HOOK, "pre", {"tool_name": "Read", "tool_input": {"file_path": ".env"}, "cwd": repo}, "1")
+        hook(HOOK, "pre", "not json", "1")
+        hook(HOOK, "permission", bash("git push origin main"), "1")
+        hook(POLICY, "pre", bash("git push origin main"), "1")
+        hook(HOOK, "permission", {"tool_name": "mcp__x__y", "tool_input": {}, "cwd": repo}, "1")
+        want = {"push": 2, "git": 1, "delete": 1, "write": 1, "private": 2, "production": 1, "github": 1, "unclear": 2, "error": 1, "tool": 1}
+        check("denials are counted by kind", report()["denials"] == want, report())
+        text = Path(counts).read_text()
+        check("only counts are stored", not any(x in text for x in ("origin", "repo", "other", ".env", "unclosed")), text)
+        Path(counts).write_text("{broken")
+        code, out = hook(HOOK, "pre", bash("git push origin main"), "1")
+        one = json.loads(Path(counts).read_text())
+        one["runs"].insert(0, "bad")
+        Path(counts).write_text(json.dumps(one))
+        check("a damaged entry loses only itself", report()["denials"] == {"push": 1}, report())
+        check("a damaged count file changes nothing", code == 0 and denied(out) and report()["denials"] == {"push": 1}, report())
+        for i in range(25):
+            Path(state, "current-task.json").write_text(json.dumps({"task_id": f"r{i}"}))
+            hook(HOOK, "pre", bash("git push origin main"), "1")
+        runs = [r["run"] for r in json.loads(Path(counts).read_text())["runs"]]
+        check("the last 20 runs are kept", runs == [f"r{i}" for i in range(5, 25)], runs)
+        os.remove(counts)
+        os.mkdir(counts)  # cannot be written
+        code, out = hook(HOOK, "pre", bash("git push origin main"), "1")
+        check("a failed count still denies", code == 0 and denied(out), out)
+        os.rmdir(counts)
+        del os.environ["WF_BUILD_STATE_DIR"]
 
         settings = json.loads((PAYLOAD / "wf-build" / "auto-settings.json").read_text(encoding="utf-8"))
         check("auto settings only register hooks", set(settings) == {"hooks"} and set(settings["hooks"]) == {"PreToolUse", "PermissionRequest"})

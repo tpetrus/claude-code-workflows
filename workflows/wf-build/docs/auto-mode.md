@@ -45,6 +45,11 @@ the remote does not answer, the push is denied; `git remote set-head origin -a` 
 `wf_mem.py wait --step ID` waits for free memory and counts reruns. Tune it under `auto` in `routing.json`:
 `min_free_mb` (2048), `wait_seconds` (90, the maximum), `max_waits` (5), `max_reruns` (3).
 
+## Counts
+
+Each run's denials (by kind) and memory reruns are counted in `auto-telemetry.json` in the project's wf-build state
+folder, for the last 20 runs. Only counts are kept, never commands or paths. `wf_auto.py report` prints the current run's.
+
 ## Probe record
 
 2026-12-08, Windows 11, Claude Code 2.1.340, in a throwaway repository with a local remote, headless (`claude -p`):

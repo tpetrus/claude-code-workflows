@@ -24,7 +24,7 @@
     },
     {
       "path": "hooks/wf-build-auto.py",
-      "sha256": "1b9ec8fafffbed34e1106c534ce95f2b3ff2105f46cd64e49d629e7c9d3d8d5a"
+      "sha256": "68c3737f3246611e57083cc9bd15a03677f142398e72a5b33031684ee2b268f6"
     },
     {
       "path": "hooks/wf-build-policy.py",
@@ -32,7 +32,7 @@
     },
     {
       "path": "skills/wf-build/SKILL.md",
-      "sha256": "99b4f61b11c1d273534b875d1d1dd13827e59b4b7fd646a2eb9ade13e8bf1b57"
+      "sha256": "c11abb7232ad2f9bf2bd61c44fa2ed7c5650c51034b83e54dcfd76fab1f48dea"
     },
     {
       "path": "skills/wf-build/assets/followup-packet.json",
@@ -47,12 +47,16 @@
       "sha256": "46d175f30f754cc2646e53109e41b91d8df6712cbba797f573d503a081206678"
     },
     {
+      "path": "skills/wf-build/scripts/wf_auto.py",
+      "sha256": "17b98282b0fa9b2b67ee036e82fd07c497edc9cd5df59d0a12b666b800993aa2"
+    },
+    {
       "path": "skills/wf-build/scripts/wf_build.py",
       "sha256": "d00f68c07923e9ed12e98d36c5c3406e20cccd606690eb8d25e1260adbc4a652"
     },
     {
       "path": "skills/wf-build/scripts/wf_mem.py",
-      "sha256": "d431d3f0c4e6fb968cc63f6dc161a9c7eefe9a22ca020716a2aa252770337bf9"
+      "sha256": "ed1979eb72b5ba96f0b7ca5f9110ac33a9cefcdb24ffcb9bda93290a025ffca9"
     },
     {
       "path": "skills/wf-build/scripts/wf_parallel.py",
@@ -60,7 +64,7 @@
     },
     {
       "path": "wf-build/README.md",
-      "sha256": "b04d3a1d1f01794abe93e8b691b6e3158b69a3bba5adc2f062a36197a9c90db6"
+      "sha256": "577bcee02aba1903c9679e7c2234cc791db28f30cd7705d9982cf8957da30aee"
     },
     {
       "path": "wf-build/auto-settings.json",
@@ -72,7 +76,7 @@
     },
     {
       "path": "wf-build/docs/auto-mode.md",
-      "sha256": "3d7af3b2f30593366fdb7330a033af6eb272392c3f68160f0cd96368e6629369"
+      "sha256": "1cea06be3184834d25de831b3aaa31aae186315e3980cafd31cf3eca5c23d380"
     },
     {
       "path": "wf-build/docs/evaluation/README.md",

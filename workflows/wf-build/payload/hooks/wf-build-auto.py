@@ -9,7 +9,7 @@ command, a file path), never the content being written. Anything this file canno
 denied. It stops mistakes, not an adversary: it cannot see inside scripts, build tools or inline program code.
 Standard library only.
 """
-import fnmatch, json, os, re, subprocess, sys, tempfile
+import fnmatch, json, os, re, subprocess, sys, tempfile, traceback
 
 HOLE = "\0"  # stands for text that is only known when the command runs
 
@@ -1303,7 +1303,7 @@ class Guard:
             if name in INTERPRETERS and rest[:1] == ["-m"] and rest[1:2] and rest[1] in ("alembic", "twine"):
                 self.infra(str(rest[1]), rest[2:], rest[1])
             if name in INTERPRETERS and (rest[:1] == ["-m"] and rest[1:2] and rest[1] in ("pytest", "unittest", "compileall", "json.tool")
-                                         or rest and re.match(r"wf_(build|parallel|mem|plan)\.py$", re.split(r"[\\/]", rest[0])[-1])):
+                                         or rest and re.match(r"wf_(build|parallel|mem|auto|plan)\.py$", re.split(r"[\\/]", rest[0])[-1])):
                 return
             prev = ""
             for i, a in enumerate([str(shown)] + [str(x) for x in rest]):
@@ -1504,41 +1504,70 @@ class Guard:
                 raise Deny("that would delete the whole worktree or more; say which folder and names to delete.")
 
 
+# Telemetry counts denials by the rule that raised them.
+KINDS = {"push": "push", "default_branch": "push", "git": "git", "gh": "github", "infra": "production", "stop": "production",
+         "delete_targets": "delete", "find_scope": "delete", "deletes": "delete", "check_write": "write", "write_target": "write",
+         "config_args": "write", "private_word": "private", "screen": "private", "known": "unclear", "paths": "unclear"}
+
+
 def evaluate(event):
     """None when the tool call may go ahead, else the reason it is denied. Never raises."""
+    return judge(event)[0]
+
+
+def judge(event):
+    """(reason or None, kind of denial)."""
     try:
-        tool, inp, cwd = event["tool_name"], event.get("tool_input") or {}, event.get("cwd") or os.getcwd()
-        if not isinstance(tool, str) or not isinstance(inp, dict):
-            raise ValueError("unexpected event")
-        if tool in SHELL_TOOLS:
-            if tool == "Monitor" and "command" not in inp:
-                return None
-            Guard(cwd, ps=tool == "PowerShell").source(inp["command"])
-        elif tool in FILE_READ | FILE_WRITE:
-            roots = work_roots(cwd)
-            for key in ("file_path", "path", "notebook_path", {"Glob": "pattern", "Grep": "glob"}.get(tool)):
-                val = inp.get(key)
-                if not val:
-                    continue
-                if private(val, roots):
-                    raise Deny("that names a private file (environment, key, credential or secret file). Work without it.")
-                if tool in FILE_WRITE:
-                    check_write(os.path.join(cwd, os.path.expanduser(val)), roots)
-        return None
+        return screen(event), None
     except Deny as e:
-        return f"wf-build auto mode: {e}"
+        return f"wf-build auto mode: {e}", KINDS.get(traceback.extract_tb(e.__traceback__)[-1].name, "other")
     except ParseError as e:
-        return f"wf-build auto mode: this command could not be read safely ({e}). Split it into simpler commands."
+        return f"wf-build auto mode: this command could not be read safely ({e}). Split it into simpler commands.", "unclear"
     except Exception as e:  # fail closed
-        return f"wf-build auto mode: the guard failed ({type(e).__name__}), so the call is denied. Try a simpler command."
+        return f"wf-build auto mode: the guard failed ({type(e).__name__}), so the call is denied. Try a simpler command.", "error"
+
+
+def screen(event):
+    """None, or Deny."""
+    tool, inp, cwd = event["tool_name"], event.get("tool_input") or {}, event.get("cwd") or os.getcwd()
+    if not isinstance(tool, str) or not isinstance(inp, dict):
+        raise ValueError("unexpected event")
+    if tool in SHELL_TOOLS:
+        if tool == "Monitor" and "command" not in inp:
+            return None
+        Guard(cwd, ps=tool == "PowerShell").source(inp["command"])
+    elif tool in FILE_READ | FILE_WRITE:
+        roots = work_roots(cwd)
+        for key in ("file_path", "path", "notebook_path", {"Glob": "pattern", "Grep": "glob"}.get(tool)):
+            val = inp.get(key)
+            if not val:
+                continue
+            if private(val, roots):
+                raise Deny("that names a private file (environment, key, credential or secret file). Work without it.")
+            if tool in FILE_WRITE:
+                check_write(os.path.join(cwd, os.path.expanduser(val)), roots)
+    return None
+
+
+def count(event, kind):
+    """Count a denial. Runs after the answer is printed, and can never change it."""
+    try:
+        sys.dont_write_bytecode = True
+        cwd = os.environ.get("CLAUDE_PROJECT_DIR") or (event.get("cwd") if isinstance(event, dict) else None)
+        if cwd and os.path.isdir(cwd):
+            os.chdir(cwd)  # the state folder belongs to the project
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills", "wf-build", "scripts"))
+        import wf_auto
+        wf_auto.record("denials", kind)
+    except (Exception, SystemExit):
+        pass
 
 
 def pre_output(reason):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
 
-def permission_output(event):
-    reason = evaluate(event)
+def permission_output(event, reason):
     tool = event.get("tool_name") if isinstance(event, dict) else None
     if reason is None and tool not in ANSWERED:
         reason = f"wf-build auto mode: {tool} is not available unattended. Take your recommendation, or skip the step and report it."
@@ -1551,12 +1580,16 @@ def main(phase):
         event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     except ValueError:
         event = {}
+    reason, kind = judge(event)
     if phase == "permission":
-        print(json.dumps(permission_output(event)))
-    else:
-        reason = evaluate(event)
-        if reason:
-            print(json.dumps(pre_output(reason)))
+        # A call the guard denies is counted before the prompt, so only an unanswered tool is counted here.
+        out = permission_output(event, reason)
+        kind = "tool" if reason is None and out["hookSpecificOutput"]["decision"]["behavior"] == "deny" else None
+        print(json.dumps(out), flush=True)
+    elif reason:
+        print(json.dumps(pre_output(reason)), flush=True)
+    if kind:
+        count(event, kind)
     return 0
 
 

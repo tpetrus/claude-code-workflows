@@ -3,7 +3,7 @@
 import argparse, json, os, re, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import wf_build  # noqa: E402
+import wf_auto, wf_build  # noqa: E401,E402
 
 DEFAULTS = {"min_free_mb": 2048, "wait_seconds": 90, "max_waits": 5, "max_reruns": 3}
 MAX_WAIT = 90
@@ -125,6 +125,7 @@ def cmd_wait(step):
     cfg, run = load_config(), current_run()
     over, n = update(run, step, lambda c: (c["reruns"] >= cfg["max_reruns"], c["reruns"]))
     if over:
+        wf_auto.record("memory", "limits")
         return 75, {"free_mb": None, "ok": False, "attempt": n}
     free, ok = wait_for_memory(cfg)
 
@@ -137,6 +138,7 @@ def cmd_wait(step):
         c["waits"] += 1
         return 1, c["reruns"]
     code, n = update(run, step, settle)
+    wf_auto.record("memory", {0: "reruns", 1: "waits"}.get(code, "limits"))
     return code, {"free_mb": free, "ok": code == 0, "attempt": n}
 
 
