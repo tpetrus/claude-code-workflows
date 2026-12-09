@@ -856,8 +856,56 @@ def main():
         os.rmdir(counts)
         del os.environ["WF_BUILD_STATE_DIR"]
 
+        # A check that hangs is denied before the hook's timeout, once, even when a helper process holds its pipe.
+        def slow(phase, setup):
+            code = ("import importlib.util, subprocess, sys, time\n"
+                    f"spec = importlib.util.spec_from_file_location('g', {str(HOOK)!r}); g = importlib.util.module_from_spec(spec)\n"
+                    f"spec.loader.exec_module(g); g.DEADLINE = 1\n{setup}\nsys.exit(g.main({phase!r}))")
+            begin = time.time()
+            p = subprocess.run([sys.executable, "-B", "-c", code], input=json.dumps(bash("git push origin main")), capture_output=True,
+                               encoding="utf-8", cwd=PAYLOAD, timeout=60)  # the helper outlives it, so not in the temp folder
+            return p.returncode, [json.loads(x)["hookSpecificOutput"] for x in p.stdout.splitlines()], time.time() - begin
+
+        child = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(15)'])"
+        hang = (f"g.screen = lambda e: subprocess.run([sys.executable, '-c', {child!r}], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, "
+                "stderr=subprocess.DEVNULL, timeout=0.2)")
+        code, outs, took = slow("pre", hang)
+        check("a hanging check is denied", code == 0 and len(outs) == 1 and (outs[0]["permissionDecision"] == "deny") and took < 12, (outs, took))
+        code, outs, took = slow("permission", "g.screen = lambda e: time.sleep(15)")
+        check("a hanging prompt check is denied", code == 0 and len(outs) == 1 and outs[0]["decision"]["behavior"] == "deny" and took < 12, (outs, took))
+        code, outs, took = slow("pre", "g.count = lambda *a: time.sleep(15)")
+        check("a hanging count keeps the one answer", code == 0 and len(outs) == 1 and "default branch" in outs[0]["permissionDecisionReason"]
+              and took < 12, (outs, took))
+        code, outs, took = slow("pre", "g.screen = lambda e: None")
+        check("an allowed call ends at once", code == 0 and outs == [] and took < 12, (outs, took))
+
+        code, outs, took = slow("pre", "g.screen = lambda e: time.sleep(15)\ng.count = lambda e, kind: sys.stderr.write(kind)\n"
+                                "def broken(reason): raise OSError\ng.pre_output = broken")
+        check("a deadline that cannot answer fails, which blocks", code == 1 and outs == [] and took < 12, (code, outs, took))
+        os.environ["WF_BUILD_STATE_DIR"] = os.path.join(tmp, "late")
+        slow("pre", "g.screen = lambda e: time.sleep(15)")
+        del os.environ["WF_BUILD_STATE_DIR"]
+        late = json.loads(Path(tmp, "late", "auto-telemetry.json").read_text())["runs"]
+        check("a deadline denial is counted", [r["denials"] for r in late] == [{"timeout": 1}], late)
+
+        # The worktree's root is taken from git itself.
+        top = 'rm -rf "$(git rev-parse --show-toplevel)/build"'
+        check("toplevel", ev("Bash", command=top) is None)
+        check("toplevel outside a repository", ev("Bash", scratch, command=top))
+        check("toplevel with GIT_DIR set by the command", ev("Bash", command="GIT_DIR=x; " + top))
+        spaced = os.path.join(repo, "my proj")
+        os.makedirs(spaced)
+        git("init", "-q", cwd=spaced)
+        check("quoted toplevel with a space", ev("Bash", spaced, command=top) is None)
+        check("unquoted toplevel with a space", ev("Bash", spaced, command=top.replace('"', "")))
+        os.environ["GIT_DIR"] = os.path.join(tmp, "gone")
+        check("toplevel with GIT_DIR set", ev("Bash", command=top))
+        del os.environ["GIT_DIR"]
+
         settings = json.loads((PAYLOAD / "wf-build" / "auto-settings.json").read_text(encoding="utf-8"))
         check("auto settings only register hooks", set(settings) == {"hooks"} and set(settings["hooks"]) == {"PreToolUse", "PermissionRequest"})
+        check("the deadline is below the hook timeout", all(guard.DEADLINE + 5 <= h["timeout"] for es in settings["hooks"].values()
+                                                             for e in es for h in e["hooks"]))
         check("auto hooks fail closed", all(h.get("onFailure") == "block" for es in settings["hooks"].values() for e in es for h in e["hooks"]))
 
     for f in failures:

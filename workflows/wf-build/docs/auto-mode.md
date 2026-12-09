@@ -26,7 +26,7 @@ include the flag again: `claude --workflow wf-build --auto --continue`.
 | Machine | sudo and similar; piping text or downloads into a shell |
 | Tools | Prompts for tools wf-build does not use (MCP, web, questions) are denied, not allowed |
 
-A command the guard cannot parse is denied with advice to simplify it.
+A command the guard cannot parse, or cannot check within 20 seconds, is denied with advice to simplify it.
 
 ## Limits
 

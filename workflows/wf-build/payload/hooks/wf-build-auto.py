@@ -9,7 +9,7 @@ command, a file path), never the content being written. Anything this file canno
 denied. It stops mistakes, not an adversary: it cannot see inside scripts, build tools or inline program code.
 Standard library only.
 """
-import fnmatch, json, os, re, subprocess, sys, tempfile, traceback
+import fnmatch, json, os, re, subprocess, sys, tempfile, threading, traceback
 
 HOLE = "\0"  # stands for text that is only known when the command runs
 
@@ -726,8 +726,11 @@ class Guard:
                 val = HOLE
                 if said in (["mktemp"], ["mktemp", "-d"]):
                     val = tempfile.gettempdir().replace("\\", "/") + "/wf-mktemp"
-                elif said == ["git", "rev-parse", "--show-toplevel"] and len(self.cwds) == 1:
-                    val = (git_root(self.cwds[0]) or HOLE).replace("\\", "/")
+                elif said == ["git", "rev-parse", "--show-toplevel"] and len(self.cwds) == 1 and not any(v.startswith("GIT_") for v in self.vars):
+                    # Ask git, so that where the command would get nothing (an error, GIT_DIR), neither does the guard.
+                    val = self.git_out(self.cwds, said[1:]) or HOLE
+                if not quoted and re.search(r"[\s*?\[]", val):
+                    val = HOLE  # the shell would split it
             elif not quoted:
                 glob = glob or re.search(r"[*?\[]", val) is not None
                 if not self.ps and re.search(r"\{[^}]*(,|\.\.)", val):
@@ -1575,7 +1578,43 @@ def permission_output(event, reason):
     return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}
 
 
+DEADLINE = 20  # seconds; below the hook's timeout in auto-settings.json, so a slow check denies instead of being killed
+
+
 def main(phase):
+    lock, answered, event = threading.Lock(), [], {}
+
+    def answer(out):
+        """Print the hook's one answer (None: no objection). True if this call was the one that answered."""
+        if not lock.acquire(timeout=2):
+            raise OSError("the answer could not be written")
+        try:
+            if answered:
+                return False
+            answered.append(True)
+            if out is not None:
+                print(json.dumps(out), flush=True)
+            return True
+        finally:
+            lock.release()
+
+    def give_up():
+        code = 1  # with onFailure block, a hook that cannot answer denies
+        try:
+            reason = "wf-build auto mode: checking this took too long, so the call is denied. Run one command at a time; before a push, " \
+                     "run git remote set-head <remote> -a."
+            late = answer(permission_output({}, reason) if phase == "permission" else pre_output(reason))
+            code = 0
+            if late:
+                counter = threading.Thread(target=count, args=(event, "timeout"), daemon=True)
+                counter.start()
+                counter.join(3)
+        finally:
+            os._exit(code)  # a helper process of git may still hold a pipe that the main thread waits on
+
+    timer = threading.Timer(DEADLINE, give_up)
+    timer.daemon = True
+    timer.start()
     try:
         event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     except ValueError:
@@ -1585,9 +1624,9 @@ def main(phase):
         # A call the guard denies is counted before the prompt, so only an unanswered tool is counted here.
         out = permission_output(event, reason)
         kind = "tool" if reason is None and out["hookSpecificOutput"]["decision"]["behavior"] == "deny" else None
-        print(json.dumps(out), flush=True)
-    elif reason:
-        print(json.dumps(pre_output(reason)), flush=True)
+        answer(out)
+    else:
+        answer(pre_output(reason) if reason else None)
     if kind:
         count(event, kind)
     return 0
