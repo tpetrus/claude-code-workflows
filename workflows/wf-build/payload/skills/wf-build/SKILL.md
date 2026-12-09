@@ -8,6 +8,7 @@ effort: medium
 
 ## Entry gate
 0. This skill runs only in a session started as the `wf-build-orchestrator` agent (`claude --workflow wf-build`, which runs `claude --agent wf-build-orchestrator`). If this session is not that agent, stop before doing anything else and tell the user to restart with `claude --workflow wf-build` and run `/wf-build <task>` there.
+   Auto mode is on only when the system prompt contains the line `wf-build auto mode is ON`; then follow Auto mode below, which overrides every instruction here to ask, wait or stop. If the arguments start with `--auto` without that line, stop and tell the user to restart with `claude --workflow wf-build --auto`. With that line, drop a leading `--auto`. Anywhere later in the arguments it is just part of the task.
 1. Read `~/.claude/wf-build/routing.json`.
 2. Read repo guidance and discover real verification commands.
 3. If `$ARGUMENTS` starts with `--plan "<path>"`, follow Plan intake below; the rest of the arguments is the feature title. Run `python3 ~/.claude/skills/wf-build/scripts/wf_build.py init --title "<title>"` (without the `--plan` part).
@@ -57,6 +58,39 @@ Ejected follow-ups of the current feature can run as child wf-build orchestrator
 5. For each `needs_approval` child (R2+, protected path, forbidden path or a file outside its owned paths), show one approval prompt with `git diff --stat <base_sha>..<branch>` and the reason. Run `wf_parallel.py approve <id>` only on approval.
 6. For each `needs_user` or `failed` child (red, no commits, unclean worktree, failed checks or conflict), its follow-ups are already `blocked` and its branch and worktree are kept. Ask the user one question: keep the branch for manual work, retry, or discard. Retry and discard need the kept branch and worktree gone first; the scripts never force-delete, so ask the user to remove them (`git worktree remove <path>`, then delete the branch). For a retry, then run `followup-result --status ejected` on its follow-ups and propose again. Run `wf_parallel.py abort` only after the others are applied.
 Child sessions: follow the workflow normally, work and commit only on the current branch inside the owned paths, run single commands (compound commands are denied), and finish with `wf_build.py child-result --status green|red --summary "<one line>"`.
+
+## Auto mode
+The user is away. Never ask, never wait for approval, and end with open pull requests and a report. A guard hook denies harmful actions with a reason; nothing prompts. Details: `~/.claude/wf-build/docs/auto-mode.md`.
+
+Decisions. Keep a log of every decision that would normally be asked: what, choice, reason. It goes in the final summary and in the body of the pull request it affects.
+
+| Normally | In auto mode |
+|---|---|
+| Plan approval, changed base revision, plan conflicting with the repository, scope choice, R2+ work, child batch | Proceed on your recommendation and log it |
+| A `needs_approval` child | Run the independent reviewer on its diff. Pass: `wf_parallel.py approve`. Otherwise leave it and report |
+| A `needs_user` or `failed` child | Keep its branch and worktree, and report it |
+| Work that needs production data or access (including running migrations, deploys or publishing) | Skip it and everything that depends on it; finish the rest; report. Writing a migration is fine |
+| Two repeated failures, missing credentials, a denied action with no safe alternative, or no recommendation | Skip that task and its dependents; report |
+| Unresolved high finding | Publish that pull request as a draft and say why |
+| No documented check commands, or a plan file that does not print `VERIFIED` | End the run with a report |
+| Merge of anything into the default branch, at any risk level | Never. Leave it for the user |
+
+Denials. Read the reason and use the alternative it names. The same denial twice means skip that step and report it. Never reword a command to get the same effect past the guard.
+
+Low RAM. A step was stopped by memory when its exit code says so (`wf_mem.py classify --exit N`), when its output says so (`out of memory`, `Cannot allocate memory`, `ENOMEM`, `heap out of memory`, `MemoryError`, `std::bad_alloc`, `Killed`, `paging file is too small`), or when Claude Code refuses or stops a shell because memory is low. Then:
+1. Run `python3 ~/.claude/skills/wf-build/scripts/wf_mem.py wait --step <task or check id>`. Exit 0: go on. Exit 1: run it again. Exit 75: the limit is reached; skip the step and report it.
+2. For the rest of the run use one worker at a time and the build tool's lowest parallelism (`-j1`, `--runInBand`, `--maxWorkers=1`, `-p 1`).
+3. Rerun the stopped command, then every remaining step, since a killed step may have taken others down with it.
+4. Only local checks and builds are rerun blindly. After a stopped push, pull request or anything else that leaves the machine, look at the remote state first (`git ls-remote`, `gh pr list --head <branch>`).
+
+Pull requests. After the gates pass:
+1. Choose the split: one pull request, or a stack of small ones that each pass the gates alone. Build each stacked branch on the one below it.
+2. Commit, then push each branch with `git push -u <remote> <branch>`. No other push form is accepted.
+3. Bottom first: check `gh pr list --head <branch>` (also before retrying a failed create), then `gh pr create --base <branch below, or the default branch> --head <branch>`. The body has the summary, the checks run, the decisions, anything skipped, and the stack in merge order. Add `--draft` for an unresolved high finding.
+4. To update a stack, commit on the lowest branch that needs it, then merge each branch forward into the one above and push. Never rebase or amend a pushed branch. When the user squash-merges a lower pull request, merge the default branch forward into the next one.
+5. Without a remote or a working `gh auth status`, leave the branches ready and report the missing step.
+
+Final summary: decisions, skipped work, denials, memory reruns, and pull requests in merge order (bottom first).
 
 ## Merge
 R0/R1 may auto-merge only if configuration is complete, all gates pass, no protected files or shared contracts changed, no dependency/CI/infrastructure/auth/schema change exists, and the change is reversible. R2+ always requires human approval.

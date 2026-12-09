@@ -68,6 +68,27 @@ def check_tree():
             fail(entry, "folder under workflows/ has no workflow.json (finish it or remove it)")
 
 
+def check_flags(name, flags, shipped):
+    """launch.flags: {"--flag": {"args": [strings], "env": {string: string}}}; {home}/ paths must be installed files."""
+    if not isinstance(flags, dict):
+        return fail(name, "launch.flags must be an object")
+    for flag, spec in flags.items():
+        if not re.fullmatch(r"--[a-z][a-z-]*", flag):
+            fail(name, f"launch.flags '{flag}' must look like --word")
+        if not isinstance(spec, dict) or set(spec) - {"args", "env"}:
+            fail(name, f"launch.flags['{flag}'] may only contain 'args' and 'env'")
+            continue
+        args, env = spec.get("args", []), spec.get("env", {})
+        if not (isinstance(args, list) and all(isinstance(a, str) for a in args)):
+            fail(name, f"launch.flags['{flag}'].args must be a list of strings")
+            args = []
+        if not (isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())):
+            fail(name, f"launch.flags['{flag}'].env must be an object of string to string")
+        for a in args:
+            if a.startswith("{home}/") and a[len("{home}/"):] not in shipped:
+                fail(name, f"launch.flags['{flag}'] uses {a}, which this workflow does not install")
+
+
 def check_format(name):
     wf = install.workflow_dir(name)
     payload = os.path.join(wf, "payload")
@@ -143,7 +164,7 @@ def check_format(name):
     shipped = {rel for _, rel in install.install_map(name)} if os.path.isdir(payload) else set()
     texts = payload_texts(payload) if os.path.isdir(payload) else {}
     for rel, text in texts.items():
-        if rel.startswith("agents/") or rel == "settings.fragment.json":
+        if rel.startswith("agents/") or rel == "settings.fragment.json" or re.fullmatch(rf"{re.escape(name)}/[^/]*settings\.json", rel):
             for ref in HOOK_PATH_RE.findall(text):
                 if ref not in shipped and ref != install.LAUNCHER_REL:
                     fail(name, f"payload/{rel} runs ~/.claude/{ref}, which this workflow does not install")
@@ -218,6 +239,7 @@ def check_format(name):
     if "agent" in launch:
         if launch["agent"] != orch:
             fail(name, f"launch.agent must be '{orch}'")
+        check_flags(name, launch.get("flags", {}), shipped)
     elif "windows" in launch or "posix" in launch:
         for key, forward in (("windows", "$args"), ("posix", '"$@"')):
             rel = launch.get(key)
@@ -235,6 +257,8 @@ def check_format(name):
                 fail(name, f"launch.{key} {rel} must forward extra arguments (no {forward} found)")
     else:
         fail(name, "launch needs 'agent', or 'windows' and 'posix' scripts")
+    if "flags" in launch and "agent" not in launch:
+        fail(name, "launch.flags needs launch.agent")
 
     for p in install.manifest_problems(name):
         fail(name, f"{MANIFEST_NOISE} ({p}); run python3 tools/update_manifest.py")
@@ -372,6 +396,15 @@ def self_test():
         ("launch script starts the orchestrator", wf_plan, wf_plan,
          lambda wf: _sub(P(wf, "skills", wf_plan, "scripts", "launch.sh"), "wf-plan-orchestrator", "someone-else", None),
          "never starts"),
+        ("launch flag file is installed", wf_build, wf_build,
+         lambda wf: _sub(os.path.join(wf, "workflow.json"), "{home}/wf-build/auto-settings.json", "{home}/wf-build/gone.json"),
+         "does not install"),
+        ("launch flag shape", wf_build, wf_build,
+         lambda wf: _json_edit(os.path.join(wf, "workflow.json"), lambda d: d["launch"]["flags"].update({"auto": {}})), "must look like"),
+        ("launch flag keys", wf_build, wf_build,
+         lambda wf: _json_edit(os.path.join(wf, "workflow.json"), lambda d: d["launch"]["flags"]["--auto"].update(x=1)), "may only contain"),
+        ("hook command file exists (extra settings file)", wf_build, wf_build,
+         lambda wf: _sub(P(wf, wf_build, "auto-settings.json"), "wf-build-auto.py pre", "wf-build-gone.py pre"), "does not install"),
         ("payload folders are limited", wf_build, wf_build, lambda wf: os.makedirs(P(wf, "scripts")), "not part of the format"),
         ("agent naming", wf_build, wf_build,
          lambda wf: shutil.copy(P(wf, "agents", "wf-build-builder.md"), P(wf, "agents", "builder.md")), "must be named"),

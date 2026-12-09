@@ -1,6 +1,6 @@
 {
   "name": "wf-build",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "files": [
     {
       "path": "agents/wf-build-builder.md",
@@ -16,19 +16,23 @@
     },
     {
       "path": "agents/wf-build-orchestrator.md",
-      "sha256": "15bcdd4c4cb3b7ffc5b91ff4846e8bde2f9986fbaa50704b83188d34ad93c7a2"
+      "sha256": "2bc6c7032cf338f6016d0fcf7bedaa22661527208b48381ae116b0ca6ff45278"
     },
     {
       "path": "agents/wf-build-reviewer.md",
       "sha256": "2dc4443baa818a3300c76c5a40835aebe113205259b50cb002fccafa02625583"
     },
     {
+      "path": "hooks/wf-build-auto.py",
+      "sha256": "08adb7f74c2e11b1b1f72f3b30024bcfe036d3299657cef494acb38dffd51419"
+    },
+    {
       "path": "hooks/wf-build-policy.py",
-      "sha256": "907aa069c131107f348d4191c9c2b2a0e5f312601bb7718e00d03fc70bb0ee51"
+      "sha256": "69ccfd215d9a8462b7f2c2f5b073b6593fc6de1260233976331d51fdd0d4c51e"
     },
     {
       "path": "skills/wf-build/SKILL.md",
-      "sha256": "85b34aaf2e6e6a9bf3510d0fc54cdf8fd659b291dcbb771fe0882985922b6475"
+      "sha256": "8235281bfd8224f84f1305f0a5f099e93306202c3dd99188a25a4df5d4a68d3b"
     },
     {
       "path": "skills/wf-build/assets/followup-packet.json",
@@ -47,16 +51,28 @@
       "sha256": "d00f68c07923e9ed12e98d36c5c3406e20cccd606690eb8d25e1260adbc4a652"
     },
     {
+      "path": "skills/wf-build/scripts/wf_mem.py",
+      "sha256": "d431d3f0c4e6fb968cc63f6dc161a9c7eefe9a22ca020716a2aa252770337bf9"
+    },
+    {
       "path": "skills/wf-build/scripts/wf_parallel.py",
-      "sha256": "faf2882741e232476aefdc8a26f712e867a91010f38879cd96142b97e0ee5f6a"
+      "sha256": "21e8fbfe350fbcb2c353d8aeea2fa37f58d667960630f8667d7b8d1984740b9d"
     },
     {
       "path": "wf-build/README.md",
-      "sha256": "ad406808d28b804e31085362fc4b70d2a225fd9e889c62a4cbc44725b98b206e"
+      "sha256": "b04d3a1d1f01794abe93e8b691b6e3158b69a3bba5adc2f062a36197a9c90db6"
+    },
+    {
+      "path": "wf-build/auto-settings.json",
+      "sha256": "239761349363584b6b9a24d52cf4acd7223aa0e5e524d1543cd8ed461dc44c55"
     },
     {
       "path": "wf-build/docs/WHEN-TO-USE.md",
       "sha256": "420bed6bfb66ed6786cc9b568e3c154156fc6fa998ec653ab09060d6f8a7a526"
+    },
+    {
+      "path": "wf-build/docs/auto-mode.md",
+      "sha256": "7b7f7f13b7e48a08f731430f4a5c31734abe61dc6c36c375a7e600495e62c6e9"
     },
     {
       "path": "wf-build/docs/evaluation/README.md",
@@ -72,11 +88,11 @@
     },
     {
       "path": "wf-build/routing.json",
-      "sha256": "7408b9ddafbf1fdf88b64cff8d15610441199e0f06f25981c8a6fb65ddb7a734"
+      "sha256": "ff0626b048df7537c34dd702358342f6d354c22b8f8b59954bb3fa6e0fba2745"
     },
     {
       "path": "wf-build/workflow.json",
-      "sha256": "9312efd5c33ac81f9528f78026884827c779337582ddb30a18ce01eba078e2a1"
+      "sha256": "21529a15911610a70fb763dae9146b35c826167cd5c90f085223125c1bff74bf"
     }
   ]
 }

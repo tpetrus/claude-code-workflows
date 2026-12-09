@@ -57,6 +57,10 @@ claude --workflow wf-build
 > /wf-build --plan "docs/plans/csv-export.plan.json" CSV export     # build an exported plan
 ```
 
+Add `--auto` (`claude --workflow wf-build --auto`) to leave it running: it decides for itself, shows no permission
+prompts, and ends with open pull requests for you to review. Read
+[auto mode](workflows/wf-build/docs/auto-mode.md) first; it is not a sandbox.
+
 wf-build only works in a repository that documents its real install, lint, test, and build
 commands (see [Preparing a repository](#preparing-a-repository-for-wf-build)). If they are
 missing, it stops and asks.
@@ -240,6 +244,8 @@ doesn't notice. If you add a rule, add a case for it to `self_test()`.
   `claude --agent <name>-orchestrator <args>`) or, when a workflow needs its own setup before Claude
   starts, `{"windows": "skills/<name>/scripts/launch.ps1", "posix": "skills/<name>/scripts/launch.sh"}`.
   Those scripts must end by starting the orchestrator agent, and receive every extra argument.
+  An agent launch may add `"flags": {"--x": {"args": [...], "env": {...}}}`. `claude --workflow <name> --x` then passes
+  those arguments (`{home}` is the config folder) and sets those variables for that session only.
 - `legacy_files` lists files an older version installed that this version no longer ships, with the
   SHA-256 they had. On install, each one is moved to backups if it is still unmodified. Use this whenever
   you rename or move an installed file, so users are not left with stale agents.
