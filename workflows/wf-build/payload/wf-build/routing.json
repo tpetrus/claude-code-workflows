@@ -125,6 +125,12 @@
     "deterministic_first": "if a formatter, lint --fix, codemod, or generator covers the item, the packet procedure is that command plus verification; route to mechanical",
     "telemetry_calibration": "record lane/worker_class/model/effort/retries/escalated/outcome per item; if more than 10% of the trailing 20 fast-lane items escalate, raise the default fast-lane builder effort to medium and investigate"
   },
+  "auto": {
+    "min_free_mb": 2048,
+    "wait_seconds": 90,
+    "max_waits": 5,
+    "max_reruns": 3
+  },
   "privacy": {
     "external_network_default": "ask",
     "never_send": [

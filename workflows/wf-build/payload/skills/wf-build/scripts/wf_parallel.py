@@ -446,12 +446,18 @@ def prepare_worktree(top, c):
     git(["worktree", "add", c["worktree"], c["branch"]], top)
 
 
+def child_env(c):
+    env = {**os.environ, "WF_BUILD_STATE_DIR": c["state_dir"], "WF_BUILD_CHILD": "1", "WF_BUILD_CHILD_ID": c["id"]}
+    env.pop("WF_BUILD_AUTO", None)  # children never run in auto mode; they keep their own restricted tool list
+    return env
+
+
 def launch(top, reg, c):
     packets_all = {q["id"]: q for q in read_json(wf_build.FUP, {"items": []}).get("items", [])}
     argv = build_argv(reg, c, [packets_all[i] for i in c["followup_ids"] if i in packets_all])
     prepare_worktree(top, c)
     os.makedirs(c["state_dir"], exist_ok=True)
-    env = {**os.environ, "WF_BUILD_STATE_DIR": c["state_dir"], "WF_BUILD_CHILD": "1", "WF_BUILD_CHILD_ID": c["id"]}
+    env = child_env(c)
     log = open(c["log_path"], "ab")
     try:
         kw = {"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}

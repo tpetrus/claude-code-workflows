@@ -13,6 +13,15 @@ claude --workflow wf-build          # starts Claude Code as wf-build-orchestrato
 
 `claude --workflow wf-build` runs `claude --agent wf-build-orchestrator` (extra arguments are passed on). The agent preloads the `wf-build` skill, and the skill refuses to run in any other agent, so always start here. To build a plan exported by wf-plan: `/wf-build --plan "<plan.json>" <feature title>`. Without the shell integration, use `python3 ~/.claude/scripts/claude-workflow.py wf-build`.
 
+### Leave it running: `--auto`
+
+```text
+claude --workflow wf-build --auto
+/wf-build Add rate limiting to the public API
+```
+
+Auto mode takes its own recommendations instead of asking, shows no permission prompts, waits and reruns work that low RAM stopped, and ends with one or more (stacked) open pull requests. It never merges and never pushes to the default branch. Harmful actions (forced pushes, hard resets, deletes outside the worktree, private files, production changes) are denied with a reason and the run carries on. Only sessions started with the flag change. **It is not a sandbox**: use a container or VM and branch protection for anything you care about. See [`docs/auto-mode.md`](docs/auto-mode.md).
+
 > **Fail-closed by design.** If your repo doesn't document its real install/lint/test/build commands, the pipeline stops and asks you to add them. It never invents commands.
 
 ## The idea: fan out, then converge
@@ -193,8 +202,10 @@ It ships with `children: 0`, which keeps today's behavior exactly. Recommended v
 | Repo path | Installed to `~/.claude/` | Purpose |
 |---|---|---|
 | `payload/agents/wf-build-*.md` | `agents/` | The orchestrator and its four helper agents |
-| `payload/skills/wf-build/` | `skills/wf-build/` | `/wf-build` skill, `assets/` templates, `scripts/wf_build.py` (state CLI: `init`, `add-task`, `ready`, `result`, `approve`, `status`, `followup-*`, `child-result`) and `scripts/wf_parallel.py` (child runs) |
+| `payload/skills/wf-build/` | `skills/wf-build/` | `/wf-build` skill, `assets/` templates, `scripts/wf_build.py` (state CLI: `init`, `add-task`, `ready`, `result`, `approve`, `status`, `followup-*`, `child-result`) , `scripts/wf_parallel.py` (child runs) and `scripts/wf_mem.py` (low-RAM waits) |
 | `payload/hooks/wf-build-policy.py` | `hooks/` | Safety and audit hook |
+| `payload/hooks/wf-build-auto.py` | `hooks/` | Auto mode guard: denies harmful actions, answers prompts |
+| `payload/wf-build/auto-settings.json` | `wf-build/` | Settings loaded only by `--auto` sessions |
 | `payload/wf-build/routing.json` | `wf-build/` | Model routing, budgets, approval policy |
 | `docs/`, `README.md`, `workflow.json`, `MANIFEST.json` | `wf-build/` | Decision guide, economics, evaluation plan, this guide, install record |
 | `payload/settings.fragment.json` | merged into `settings.json` | Permissions, env, hooks |

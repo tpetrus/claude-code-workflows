@@ -1,15 +1,22 @@
 {
   "name": "wf-build",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "summary": "Build a change: Opus plans, cheaper models build in parallel, real commands decide pass/fail, a reviewer tries to break it, and risk decides who approves the merge.",
   "orchestrator": "wf-build-orchestrator",
   "skill": "wf-build",
   "usage": [
     "claude --workflow wf-build",
-    "then, in the session: /wf-build <task>"
+    "then, in the session: /wf-build <task>",
+    "claude --workflow wf-build --auto   (unattended: no prompts, ends with open pull requests)"
   ],
   "launch": {
-    "agent": "wf-build-orchestrator"
+    "agent": "wf-build-orchestrator",
+    "flags": {
+      "--auto": {
+        "args": ["--settings", "{home}/wf-build/auto-settings.json", "--append-system-prompt", "wf-build auto mode is ON"],
+        "env": { "WF_BUILD_AUTO": "1" }
+      }
+    }
   },
   "requires": ["claude", "python3"],
   "replaces": ["verified-diamond"],
