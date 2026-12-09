@@ -24,7 +24,7 @@
     },
     {
       "path": "hooks/wf-build-auto.py",
-      "sha256": "68c3737f3246611e57083cc9bd15a03677f142398e72a5b33031684ee2b268f6"
+      "sha256": "7b838cd02998c7c40b4844d2d19111429b6b9cde1a3ab1212f8c618faff08d57"
     },
     {
       "path": "hooks/wf-build-policy.py",
@@ -76,7 +76,7 @@
     },
     {
       "path": "wf-build/docs/auto-mode.md",
-      "sha256": "1cea06be3184834d25de831b3aaa31aae186315e3980cafd31cf3eca5c23d380"
+      "sha256": "b768715d90069b6685babce7293ac7137c15ebe7d245d0460eaabb4b837a704e"
     },
     {
       "path": "wf-build/docs/evaluation/README.md",
