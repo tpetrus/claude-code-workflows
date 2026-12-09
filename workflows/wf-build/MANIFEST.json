@@ -24,7 +24,7 @@
     },
     {
       "path": "hooks/wf-build-auto.py",
-      "sha256": "b8a10e45658a1f44c8bd025538bc31a57e7a2ce60eaaa920a318d13401821023"
+      "sha256": "68c3737f3246611e57083cc9bd15a03677f142398e72a5b33031684ee2b268f6"
     },
     {
       "path": "hooks/wf-build-policy.py",
@@ -48,7 +48,7 @@
     },
     {
       "path": "skills/wf-build/scripts/wf_auto.py",
-      "sha256": "4eab66c91a1f7eb827f488961bd3b200cc1ac9ba96cbd3f591a6fd54a138ea58"
+      "sha256": "17b98282b0fa9b2b67ee036e82fd07c497edc9cd5df59d0a12b666b800993aa2"
     },
     {
       "path": "skills/wf-build/scripts/wf_build.py",

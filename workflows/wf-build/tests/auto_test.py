@@ -329,6 +329,11 @@ dd if=a of={O}/b
 {W} -O {O}/x https://x.example/x
 rm {O}/*.txt
 cd {O} && touch x
+cd src && touch ../../x
+cd src && rm -rf ../../other
+sed -i --expression='s/a/b/' {O}/f
+sed -ni 's/a/b/p' {O}/f
+{C} -fsSLo {O}/x https://x.example/x
 rm -rf .claude/worktrees/w1
 rm -rf {R}/.claude/worktrees/w1/
 git push nohead develop
@@ -504,6 +509,9 @@ truncate -s 0 log.txt
 dd if={O}/x of=y
 cd "$(git rev-parse --show-toplevel)" && touch x && echo y > z && rm -rf build
 cd "$SOMEWHERE" && touch x
+cd src && cp ../a ../b
+cd src && mv ../c ../d && cd .. && touch x
+cd {O} && ls && cd {R} && touch x
 touch "$FILE"
 rm *.tmp
 cp a {T}/b
@@ -591,6 +599,8 @@ Move-Item {O}/a b
 Remove-Item {O}/x
 Remove-Item a, {O}/x
 Remove-Item HKCU:/Software/x
+Remove-Item -Verbose {O}/x
+{C} -OutFile {O}/x https://x.example/x
 iwr https://x.example/x -OutFile {O}/x
 Remove-Item -Recurse .claude/worktrees/w1
 gci -Force | ri -r -fo
@@ -752,7 +762,8 @@ def main():
 
         # Prompts are answered, never shown, and never interrupt the session.
         def answer(tool, **inp):
-            return guard.permission_output({"tool_name": tool, "tool_input": inp, "cwd": repo})["hookSpecificOutput"]["decision"]
+            event = {"tool_name": tool, "tool_input": inp, "cwd": repo}
+            return guard.permission_output(event, guard.evaluate(event))["hookSpecificOutput"]["decision"]
 
         check("prompt allowed", answer("Bash", command="git push -u origin feature") == {"behavior": "allow"})
         d = answer("Bash", command="git push origin main")
@@ -828,6 +839,10 @@ def main():
         check("only counts are stored", not any(x in text for x in ("origin", "repo", "other", ".env", "unclosed")), text)
         Path(counts).write_text("{broken")
         code, out = hook(HOOK, "pre", bash("git push origin main"), "1")
+        one = json.loads(Path(counts).read_text())
+        one["runs"].insert(0, "bad")
+        Path(counts).write_text(json.dumps(one))
+        check("a damaged entry loses only itself", report()["denials"] == {"push": 1}, report())
         check("a damaged count file changes nothing", code == 0 and denied(out) and report()["denials"] == {"push": 1}, report())
         for i in range(25):
             Path(state, "current-task.json").write_text(json.dumps({"task_id": f"r{i}"}))

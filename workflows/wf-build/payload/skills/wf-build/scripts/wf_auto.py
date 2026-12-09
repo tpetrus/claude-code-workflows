@@ -26,7 +26,7 @@ def load():
     """Every well-formed run on file, oldest first. A damaged file counts as empty."""
     try:
         runs = json.loads(wf_build._read(PATH))["runs"]
-        return [r for r in runs if isinstance(r.get("run"), str) and all(
+        return [r for r in runs if isinstance(r, dict) and isinstance(r.get("run"), str) and all(
             isinstance(r.get(k), dict) and all(type(n) is int for n in r[k].values()) for k in ("denials", "memory"))]
     except Exception:
         return []
